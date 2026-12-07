@@ -118,6 +118,43 @@ describe('Integration: Phase 0 bootstrap fixture and deterministic ASAR packagin
       // Verify independent verification passes and rejects tampered archives
       assert.equal((await verifyAsarFixture(outDirA)).ok, true);
 
+      // An invalid rebuild must preserve every previously verified artifact.
+      const before = await Promise.all(
+        [resA.value.asarPath, resA.value.manifestPath, resA.value.checksumsPath].map((file) =>
+          fs.readFile(file),
+        ),
+      );
+      const invalidRebuild = await buildAsarFixture({
+        ...commonOptions,
+        outputDir: outDirA,
+        bundleCode: Buffer.alloc(0),
+      });
+      assert.equal(invalidRebuild.ok, false);
+      assert.deepEqual(
+        await Promise.all(
+          [resA.value.asarPath, resA.value.manifestPath, resA.value.checksumsPath].map((file) =>
+            fs.readFile(file),
+          ),
+        ),
+        before,
+      );
+      assert.equal((await verifyAsarFixture(outDirA)).ok, true);
+
+      // A successful rebuild must publish a complete, verified replacement.
+      const rebuilt = await buildAsarFixture({ ...commonOptions, outputDir: outDirA });
+      assert.equal(rebuilt.ok, true);
+      assert.equal((await verifyAsarFixture(outDirA)).ok, true);
+
+      // Linked output files must not allow writes into external files.
+      const outsideManifest = path.join(tmpRoot, 'outside-manifest.json');
+      const aliasDir = path.join(tmpRoot, 'linked-output');
+      await fs.writeFile(outsideManifest, 'unchanged');
+      await fs.mkdir(aliasDir);
+      await fs.link(outsideManifest, path.join(aliasDir, 'manifest.json'));
+      const linkedBuild = await buildAsarFixture({ ...commonOptions, outputDir: aliasDir });
+      assert.equal(linkedBuild.ok, false);
+      assert.equal(await fs.readFile(outsideManifest, 'utf8'), 'unchanged');
+
       // Extract index.js and package.json into a clean isolated directory with NO node_modules
       // and execute under plain Node CJS to prove zero pnpm/node_modules runtime dependencies.
       await fs.mkdir(isolatedExecDir, { recursive: true });

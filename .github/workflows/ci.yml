@@ -42,7 +42,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check formatting
+        id: format
         run: pnpm run format:check
+
+      - name: Show formatter diff on failure
+        if: failure() && steps.format.outcome == 'failure'
+        run: |
+          pnpm run format
+          git diff --no-ext-diff
 
       - name: Lint
         run: pnpm run lint
