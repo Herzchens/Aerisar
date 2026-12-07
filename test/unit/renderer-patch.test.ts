@@ -66,8 +66,8 @@ describe('OPT-001 NowPlayingStore batch copy-on-write', () => {
         count: 10,
       }).entries()) {
         const before = [stock.store.games, cow.store.games] as const;
-        const type = index === 7 ? 'PRESENCES_REPLACE' : 'PRESENCE_UPDATES';
-        const action = { type, updates, presences: updates };
+        const type = index === 7 ? 'REPLACE_ALL' : 'PRESENCE_UPDATES';
+        const action = { type, updates, entries: updates };
         assert.equal(cow.dispatch(action), stock.dispatch(action));
         assert.equal(cow.store.games === before[1], stock.store.games === before[0]);
         assert.equal(json(cow.store.games), json(stock.store.games));
