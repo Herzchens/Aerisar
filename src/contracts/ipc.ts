@@ -134,14 +134,41 @@ export function validateIpcSender(
   }
 
   if (parsedUrl.protocol === 'file:') {
+    if (parsedUrl.hostname !== '' || parsedUrl.search !== '' || parsedUrl.hash !== '') {
+      return err(
+        createAerisarError(
+          'IPC_BOUNDARY_REJECTED',
+          'file:// IPC sender must be a clean local path without host, query, or hash',
+        ),
+      );
+    }
     const trustedFiles = options.trustedLocalFileUrls;
-    const normalizedHref = `file://${parsedUrl.pathname}`;
-    const exactMatch =
-      trustedFiles !== undefined &&
-      parsedUrl.search === '' &&
-      parsedUrl.hash === '' &&
-      (trustedFiles.has(parsedUrl.href) || trustedFiles.has(normalizedHref));
-    if (!exactMatch) {
+    if (trustedFiles === undefined) {
+      return err(
+        createAerisarError('IPC_BOUNDARY_REJECTED', 'Untrusted local file:// IPC sender URL'),
+      );
+    }
+
+    let matched = false;
+    for (const candidate of trustedFiles) {
+      try {
+        const trustedUrl = new URL(candidate);
+        if (
+          trustedUrl.protocol === 'file:' &&
+          trustedUrl.hostname === '' &&
+          trustedUrl.search === '' &&
+          trustedUrl.hash === '' &&
+          trustedUrl.href === parsedUrl.href
+        ) {
+          matched = true;
+          break;
+        }
+      } catch {
+        // Ignore malformed trusted URL config entry
+      }
+    }
+
+    if (!matched) {
       return err(
         createAerisarError('IPC_BOUNDARY_REJECTED', 'Untrusted local file:// IPC sender URL'),
       );

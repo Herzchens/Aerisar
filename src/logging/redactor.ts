@@ -52,11 +52,16 @@ const DISCORD_MFA_TOKEN_RE = /\bmfa\.[A-Za-z0-9_-]{20,}\b/g;
 const DISCORD_USER_TOKEN_RE = /\b[MN][A-Za-z\d]{22,40}\.[A-Za-z\d_-]{6,8}\.[A-Za-z\d_-]{27,}\b/g;
 const AUTH_SCHEME_RE = /\b(Bearer|Bot|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const INLINE_SECRET_RE =
-  /\b(token|password|passwd|secret|authorization|cookie|api[_-]?key)\s*([:=])\s*([^\s,;'"`]+)/gi;
+  /(["']?)\b(token|access[_-]?token|refresh[_-]?token|password|passwd|secret|authorization|cookie|api[_-]?key)\1\s*([:=])\s*(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s,;'"`}\]]+)/gi;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const WIN_USER_PATH_BACKSLASH_RE = /[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n\s]+(?:\\[^\s'"`,;|)]+)*/gi;
-const WIN_USER_PATH_SLASH_RE = /[A-Za-z]:\/Users\/[^/:*?"<>|\r\n\s]+(?:\/[^\s'"`,;|)]+)*/gi;
-const POSIX_HOME_PATH_RE = /\/(?:home|Users)\/[^\s'"`,;|)]+/g;
+const QUOTED_WIN_USER_PATH_RE = /(["'])([A-Za-z]:(?:\\Users\\|\/Users\/)[^'"\r\n]+)\1/gi;
+const WIN_USER_PATH_BACKSLASH_RE =
+  /[A-Za-z]:\\Users\\(?:[^\\/:*?"<>|\r\n'"`,;|)]+\\)+[^\s'"`,;|)\r\n]+(?:\s+[^\s\\/:*?"<>|\r\n'"`,;|)]+\.[A-Za-z0-9]{1,8}\b)?|[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n'"`,;|)]+(?=$|[\r\n'"`,;|)])|[A-Za-z]:\\Users\\[^\s\\/:*?"<>|\r\n]+/gi;
+const WIN_USER_PATH_SLASH_RE =
+  /[A-Za-z]:\/Users\/(?:[^/:*?"<>|\r\n'"`,;|)]+\/)+[^\s'"`,;|)\r\n]+(?:\s+[^\s/:*?"<>|\r\n'"`,;|)]+\.[A-Za-z0-9]{1,8}\b)?|[A-Za-z]:\/Users\/[^/:*?"<>|\r\n'"`,;|)]+(?=$|[\r\n'"`,;|)])|[A-Za-z]:\/Users\/[^\s/:*?"<>|\r\n]+/gi;
+const QUOTED_POSIX_HOME_PATH_RE = /(["'])(\/(?:home|Users)\/[^'"\r\n]+)\1/g;
+const POSIX_HOME_PATH_RE =
+  /\/(?:home|Users)\/(?:[^/\r\n'"`,;|)]+\/)+[^\s'"`,;|)\r\n]+(?:\s+[^\s/\r\n'"`,;|)]+\.[A-Za-z0-9]{1,8}\b)?|\/(?:home|Users)\/[^/\r\n'"`,;|)]+(?=$|[\r\n'"`,;|)])|\/(?:home|Users)\/[^\s'"`,;|)\r\n]+/g;
 
 function normalizeKeyName(key: string): string {
   return key.toLowerCase().replace(/[_-]/g, '');
@@ -72,13 +77,25 @@ export function redactString(input: string, maxLength = DEFAULT_MAX_STRING_LENGT
     .replace(DISCORD_MFA_TOKEN_RE, '[REDACTED:TOKEN]')
     .replace(DISCORD_USER_TOKEN_RE, '[REDACTED:TOKEN]')
     .replace(AUTH_SCHEME_RE, '$1 [REDACTED:CREDENTIAL]')
-    .replace(
-      INLINE_SECRET_RE,
-      (_match, key: string, sep: string) => `${key}${sep}${REDACTED_MARKER}`,
-    )
+    .replace(INLINE_SECRET_RE, (match: string, keyQuote: string, key: string, sep: string) => {
+      const trimmed = match.trimEnd();
+      const isDoubleQuoted = trimmed.endsWith('"');
+      const isSingleQuoted = trimmed.endsWith("'");
+      const valuePart = isDoubleQuoted
+        ? `"${REDACTED_MARKER}"`
+        : isSingleQuoted
+          ? `'${REDACTED_MARKER}'`
+          : REDACTED_MARKER;
+      const sepIndex = match.indexOf(sep);
+      const hasSpaceAfterSep =
+        sep === ':' && sepIndex >= 0 && /\s/.test(match.slice(sepIndex + 1, sepIndex + 2));
+      return `${keyQuote}${key}${keyQuote}${sep}${hasSpaceAfterSep ? ' ' : ''}${valuePart}`;
+    })
     .replace(EMAIL_RE, '[REDACTED:EMAIL]')
+    .replace(QUOTED_WIN_USER_PATH_RE, (_m: string, q: string) => `${q}<USER_HOME>${q}`)
     .replace(WIN_USER_PATH_BACKSLASH_RE, '<USER_HOME>')
     .replace(WIN_USER_PATH_SLASH_RE, '<USER_HOME>')
+    .replace(QUOTED_POSIX_HOME_PATH_RE, (_m: string, q: string) => `${q}<USER_HOME>${q}`)
     .replace(POSIX_HOME_PATH_RE, '<USER_HOME>');
 
   if (maxLength > 0 && out.length > maxLength) {

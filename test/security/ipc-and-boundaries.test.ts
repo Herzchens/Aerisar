@@ -107,6 +107,18 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       ).ok,
       false,
     );
+    assert.equal(
+      validateIpcSender(
+        {
+          frameOrigin: 'null',
+          frameUrl: 'file://attacker.example/app/aerisar/settings.html',
+          isMainFrame: true,
+          webContentsType: 'window',
+        },
+        { trustedLocalFileUrls: new Set([trustedFile]) },
+      ).ok,
+      false,
+    );
 
     assert.equal(
       validateIpcSender({

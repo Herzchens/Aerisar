@@ -9,7 +9,7 @@ import {
 } from '../../src/logging/redactor.ts';
 
 describe('Redactor and RingBufferLogger', () => {
-  it('redacts Discord tokens, auth schemes, emails, private keys, and personal home paths', () => {
+  it('redacts Discord tokens, auth schemes, emails, private keys, quoted secrets, and paths with spaces', () => {
     const fakeMfaToken = ['mfa', 'AbCdEfGhIjKlMnOpQrStUvWxYz012345'].join('.');
     const fakeUserToken = [
       'MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0',
@@ -19,14 +19,16 @@ describe('Redactor and RingBufferLogger', () => {
     const winHomePath = [
       'C:',
       'Users',
-      'alice_example',
+      'Alice Smith',
       'Desktop',
-      'PrivateProj',
-      'secret.txt',
+      'Private Proj',
+      'secret doc.txt',
     ].join('\\');
-    const posixHomePath = ['', 'home', 'alice_example', '.config', 'discord', 'Local_Storage'].join(
+    const winBareHome = ['C:', 'Users', 'Bob Jones'].join('\\');
+    const posixHomePath = ['', 'home', 'Alice Smith', '.config', 'discord', 'Local_Storage'].join(
       '/',
     );
+    const quotedPosixPath = `'${['', 'Users', 'Alice Smith', 'Application Support', 'discord'].join('/')}'`;
     const pemBlock = [
       '-----BEGIN OPENSSH PRIVATE KEY-----',
       'b3BlbnNzaC1rZXktdjEAAAA=',
@@ -37,19 +39,31 @@ describe('Redactor and RingBufferLogger', () => {
       `tok=${fakeMfaToken}`,
       `user=${fakeUserToken}`,
       'Authorization: Bearer supersecretbearervalue12345',
+      'password="hunter123"',
+      `{"token":"json-secret-value","secret":'single quote secret'}`,
       'email=alice@example.org',
       winHomePath,
+      winBareHome,
       posixHomePath,
+      quotedPosixPath,
       pemBlock,
     ].join(' | ');
 
-    const redacted = redactString(input, 2000);
+    const redacted = redactString(input, 4000);
     assert.equal(redacted.includes(fakeMfaToken), false);
     assert.equal(redacted.includes(fakeUserToken), false);
     assert.equal(redacted.includes('supersecretbearervalue12345'), false);
+    assert.equal(redacted.includes('hunter123'), false);
+    assert.equal(redacted.includes('json-secret-value'), false);
+    assert.equal(redacted.includes('single quote secret'), false);
     assert.equal(redacted.includes('alice@example.org'), false);
-    assert.equal(redacted.includes('alice_example'), false);
-    assert.equal(redacted.includes('PrivateProj'), false);
+    assert.equal(redacted.includes('Alice'), false);
+    assert.equal(redacted.includes('Smith'), false);
+    assert.equal(redacted.includes('Bob'), false);
+    assert.equal(redacted.includes('Jones'), false);
+    assert.equal(redacted.includes('Private Proj'), false);
+    assert.equal(redacted.includes('secret doc.txt'), false);
+    assert.equal(redacted.includes('Application Support'), false);
     assert.equal(redacted.includes('.config'), false);
     assert.equal(redacted.includes('Local_Storage'), false);
     assert.equal(redacted.includes('b3BlbnNzaC1rZXktdjEAAAA='), false);
