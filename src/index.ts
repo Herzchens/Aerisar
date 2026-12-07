@@ -19,3 +19,6 @@ export * from './registry/types.ts';
 export * from './compatibility/topology.ts';
 export * from './compatibility/recovery.ts';
 export * from './diagnostics/metrics.ts';
+export * from './compatibility/fixture-transaction.ts';
+export * from './bootstrap/host-policy.ts';
+export * from './settings/inspector.ts';
