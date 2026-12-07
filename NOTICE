@@ -1,0 +1,46 @@
+Aerisar
+Copyright (c) 2026 Itztli Herzchen (Herzchens)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program in the LICENSE file. If not, see
+<https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+-------------------------------------------------------------------------------
+Non-Affiliation Notice
+-------------------------------------------------------------------------------
+
+Aerisar is an independent open-source project and is not affiliated with,
+endorsed by, or sponsored by Discord Inc. No proprietary Discord application
+bundles or assets are redistributed in this repository or its artifacts.
+
+-------------------------------------------------------------------------------
+Acknowledgments and Prior Art Attribution
+-------------------------------------------------------------------------------
+
+Aerisar is architecturally inspired by and acknowledges the work of:
+
+- OpenAsar (https://github.com/GooseMod/OpenAsar) and OpenAsar maintainers/forks
+  for pioneering the lightweight app.asar bootstrap replacement concept for
+  the Discord Desktop client.
+- GooseMod (https://github.com/GooseMod) for ecosystem research and tooling
+  insights around Discord Desktop bootstrap and runtime behavior.
+- Vencord (https://github.com/Vendicated/Vencord, GPL-3.0-or-later), whose documented behavior informed
+  coexistence, tray and webpack interception design. No
+  Vencord source code is included.
+- Open-source contributors whose engineering, testing, and issue reports inform
+  safe compatibility practices.
+
+Any third-party components or reused code introduced in future phases will
+retain their original copyright notices and full license compliance records.

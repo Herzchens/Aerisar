@@ -1,0 +1,44 @@
+{
+  "name": "aerisar",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "description": "Lightweight by design. Reliable by default. Performance, resource optimization, privacy, and reliability engine for the official Discord Desktop client.",
+  "homepage": "https://github.com/Herzchens/Aerisar#readme",
+  "bugs": {
+    "url": "https://github.com/Herzchens/Aerisar/issues"
+  },
+  "license": "AGPL-3.0-only",
+  "author": "Itztli Herzchen (Herzchens)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Herzchens/Aerisar.git"
+  },
+  "type": "module",
+  "scripts": {
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "package:fixture": "node scripts/package-asar.mjs",
+    "verify:hygiene": "node scripts/verify-hygiene.mjs",
+    "test:electron": "node test/electron/run.mjs",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:unit": "node --test \"test/unit/**/*.test.ts\"",
+    "test:integration": "node --test \"test/integration/**/*.test.ts\"",
+    "test:security": "node --test \"test/security/**/*.test.ts\"",
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run verify:hygiene && pnpm run build && pnpm run test && pnpm run package:fixture"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24.0.0 <25.0.0"
+  },
+  "packageManager": "pnpm@12.26.0"
+}
