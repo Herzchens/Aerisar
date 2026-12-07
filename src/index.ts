@@ -22,3 +22,7 @@ export * from './diagnostics/metrics.ts';
 export * from './compatibility/fixture-transaction.ts';
 export * from './bootstrap/host-policy.ts';
 export * from './settings/inspector.ts';
+export * from './optimizer/fingerprint.ts';
+export * from './optimizer/record-batch.ts';
+export * from './governor/activity.ts';
+export * from './diagnostics/process-probe.ts';
