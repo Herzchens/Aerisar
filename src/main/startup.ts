@@ -1,6 +1,7 @@
 // Quick Start uses the stock splash screen's own fail-open deadline
 // (`DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS`, observed in host 1.0.9271). Update checks still
 // run; the client only stops waiting on a failing check after the deadline.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StartupMode } from '../config/modes.ts';
@@ -14,6 +15,7 @@ export type StartupOutcome =
   | 'user-managed'
   | 'skip-updater-blocked'
   | 'settings-unreadable'
+  | 'unsafe-path'
   | 'restore-failed';
 
 export interface HostLocation {
@@ -69,17 +71,49 @@ export function locateHost(options: {
   };
 }
 
-function writeAtomic(file: string, value: unknown): void {
-  const temp = `${file}.aerisar-tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2), 'utf8');
-  fs.renameSync(temp, file);
+// True when the file or its directory is a symbolic link or junction.
+function isLinked(file: string): boolean {
+  return [file, path.dirname(file)].some((candidate) => {
+    try {
+      return fs.lstatSync(candidate).isSymbolicLink();
+    } catch (cause: unknown) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
+      throw cause;
+    }
+  });
+}
+
+// Exclusive creation under an unpredictable name: staging never follows a planted link.
+function writeAtomic(file: string, content: string): void {
+  const temp = `${file}.${randomUUID()}.aerisar-tmp`;
+  fs.writeFileSync(temp, content, { encoding: 'utf8', flag: 'wx' });
+  try {
+    fs.renameSync(temp, file);
+  } catch (cause: unknown) {
+    fs.rmSync(temp, { force: true });
+    throw cause;
+  }
+}
+
+// The marker is user-writable data, so it may only name a Discord settings file.
+function isSettingsTarget(target: string): boolean {
+  return (
+    path.isAbsolute(target) &&
+    path.basename(target) === 'settings.json' &&
+    /^discord(?:ptb|canary|development)?$/.test(path.basename(path.dirname(target)))
+  );
 }
 
 /** The settings file the marker says Aerisar wrote, or null when it owns nothing. */
 export function readOwnedTarget(markerFile: string): string | null {
   try {
+    if (isLinked(markerFile)) {
+      return null;
+    }
     const parsed = JSON.parse(fs.readFileSync(markerFile, 'utf8')) as { target?: unknown } | null;
-    return typeof parsed?.target === 'string' && path.isAbsolute(parsed.target)
+    return typeof parsed?.target === 'string' && isSettingsTarget(parsed.target)
       ? parsed.target
       : null;
   } catch {
@@ -102,13 +136,13 @@ function readSettings(file: string): Record<string, unknown> | null {
 // Removes the key from the file the marker names. The marker survives any failure.
 function restoreOwned(markerFile: string, target: string): boolean {
   try {
-    const settings = readSettings(target);
+    const settings = isLinked(target) ? null : readSettings(target);
     if (settings === null) {
       return false;
     }
     if (settings[QUICK_START_KEY] === QUICK_START_DEADLINE_MS) {
       delete settings[QUICK_START_KEY];
-      writeAtomic(target, settings);
+      writeAtomic(target, JSON.stringify(settings, null, 2));
     }
     fs.rmSync(markerFile, { force: true });
     return true;
@@ -137,6 +171,9 @@ export function applyStartupMode(options: {
     return mode === 'skip-updater' ? 'skip-updater-blocked' : 'standard';
   }
 
+  if (!isSettingsTarget(file) || isLinked(file) || isLinked(markerFile)) {
+    return 'unsafe-path';
+  }
   const settings = readSettings(file);
   if (settings === null) {
     return 'settings-unreadable';
@@ -153,7 +190,10 @@ export function applyStartupMode(options: {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.mkdirSync(path.dirname(markerFile), { recursive: true });
-  fs.writeFileSync(markerFile, JSON.stringify({ target: file }), 'utf8');
-  writeAtomic(file, { ...settings, [QUICK_START_KEY]: QUICK_START_DEADLINE_MS });
+  writeAtomic(markerFile, JSON.stringify({ target: file }));
+  writeAtomic(
+    file,
+    JSON.stringify({ ...settings, [QUICK_START_KEY]: QUICK_START_DEADLINE_MS }, null, 2),
+  );
   return 'quick-start';
 }

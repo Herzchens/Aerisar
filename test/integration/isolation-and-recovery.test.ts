@@ -55,11 +55,18 @@ const stable = { releaseChannel: 'stable', version: '1.0.1' };
 
 describe('Fixture isolation for the installer', () => {
   it('never touches host state reached through the environment without --allow-live', async (t) => {
-    const { root, resources } = await installedFixture(t, stable);
-    const external = await externalState(root);
-    const before = await fs.readFile(external.settings, 'utf8');
-    for (const extra of [[], ['--app-data', external.appData]]) {
-      uninstall(resources, external.appData, extra);
+    for (const passExternal of [false, true]) {
+      // Each case needs its own installed fixture, or the second uninstall has nothing to do.
+      const { root, resources } = await installedFixture(t, stable);
+      const external = await externalState(root);
+      const before = await fs.readFile(external.settings, 'utf8');
+      const run = uninstall(
+        resources,
+        external.appData,
+        passExternal ? ['--app-data', external.appData] : [],
+      );
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stderr, /skipped-no-live-authorization/);
       assert.equal(await fs.readFile(external.settings, 'utf8'), before);
       await fs.access(external.marker);
     }
@@ -97,8 +104,8 @@ describe('Quick Start ownership', () => {
   it('restores the file it actually wrote, not a recomputed one', async (t) => {
     const root = await workspace(t);
     const marker = path.join(root, 'owned');
-    const first = path.join(root, 'a', 'settings.json');
-    const second = path.join(root, 'b', 'settings.json');
+    const first = path.join(root, 'a', 'discord', 'settings.json');
+    const second = path.join(root, 'b', 'discord', 'settings.json');
     await fs.mkdir(path.dirname(second), { recursive: true });
     await fs.writeFile(second, JSON.stringify({ [QUICK_START_KEY]: 5000 }));
     applyStartupMode({ mode: 'quick-start', discordSettingsFile: first, markerFile: marker });
@@ -116,6 +123,48 @@ describe('Quick Start ownership', () => {
       const host = locateHost({ resourcesDir: root, appData: root, env: {} });
       assert.equal(host, null);
     }
+  });
+});
+
+async function layout(t: TestContext) {
+  const root = await workspace(t);
+  const settings = path.join(root, 'discord', 'settings.json');
+  const marker = path.join(root, 'state', 'owned');
+  await fs.mkdir(path.dirname(settings), { recursive: true });
+  await fs.mkdir(path.dirname(marker), { recursive: true });
+  return { root, settings, marker };
+}
+
+describe('Quick Start path hardening', () => {
+  it('refuses a marker that points at anything but a Discord settings file', async (t) => {
+    const { root, settings, marker } = await layout(t);
+    const victim = path.join(root, 'other', 'settings.json');
+    await fs.mkdir(path.dirname(victim), { recursive: true });
+    await fs.writeFile(victim, JSON.stringify({ [QUICK_START_KEY]: 5000 }));
+    await fs.writeFile(marker, JSON.stringify({ target: victim }));
+    applyStartupMode({ mode: 'standard', discordSettingsFile: settings, markerFile: marker });
+    assert.deepEqual(await readJson(victim), { [QUICK_START_KEY]: 5000 });
+  });
+
+  it('does not write through links at the settings, marker or staging paths', async (t) => {
+    const { root, settings, marker } = await layout(t);
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(outside);
+    // Directory junctions need no privilege on Windows.
+    const link = (target: string) => fs.symlink(outside, target, 'junction');
+    for (const planted of [`${settings}.aerisar-tmp`, marker, settings]) {
+      await fs.rm(planted, { recursive: true, force: true });
+      await link(planted);
+      applyStartupMode({ mode: 'quick-start', discordSettingsFile: settings, markerFile: marker });
+      assert.deepEqual(await fs.readdir(outside), [], planted);
+      await fs.rm(planted, { recursive: true, force: true });
+      await fs.rm(marker, { recursive: true, force: true });
+      await fs.rm(settings, { recursive: true, force: true });
+    }
+    await fs.rm(path.dirname(settings), { recursive: true });
+    await link(path.dirname(settings));
+    applyStartupMode({ mode: 'quick-start', discordSettingsFile: settings, markerFile: marker });
+    assert.deepEqual(await fs.readdir(outside), []);
   });
 });
 
