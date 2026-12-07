@@ -120,7 +120,7 @@ function fakeElectron(appData: string) {
 
 async function bootFixture(
   t: TestContext,
-  options: { stock: boolean; host?: string; config?: object },
+  options: { stock: boolean; host?: string; config?: object; crashState?: object },
 ) {
   const root = await workspace(t);
   const resources = path.join(root, 'resources');
@@ -135,10 +135,13 @@ async function bootFixture(
   if (options.stock) {
     await asar(path.join(resources, 'aerisar-stock.asar'), stockFiles);
   }
+  const stateDir = path.join(root, 'appdata', 'Aerisar', 'stable');
+  await fs.mkdir(stateDir, { recursive: true });
   if (options.config !== undefined) {
-    const state = path.join(root, 'appdata', 'Aerisar', 'stable');
-    await fs.mkdir(state, { recursive: true });
-    await fs.writeFile(path.join(state, 'config.json'), JSON.stringify(options.config));
+    await fs.writeFile(path.join(stateDir, 'config.json'), JSON.stringify(options.config));
+  }
+  if (options.crashState !== undefined) {
+    await fs.writeFile(path.join(stateDir, 'crash-state.json'), JSON.stringify(options.crashState));
   }
   const fake = fakeElectron(path.join(root, 'appdata'));
   const loaded: string[] = [];
@@ -153,7 +156,7 @@ async function bootFixture(
     setMainModuleFilename: () => undefined,
   });
   await new Promise((resolve) => setImmediate(resolve));
-  return { ...fake, ok, loaded, archiveRoot };
+  return { ...fake, ok, loaded, archiveRoot, stateDir };
 }
 
 describe('Main process runtime on isolated fixtures', () => {
@@ -199,6 +202,28 @@ describe('Main process runtime on isolated fixtures', () => {
     assert.deepEqual(opted.preloads, ['preload.js']);
     assert.deepEqual(ask(opted, 'https://discord.com/app'), { opt001: true });
     assert.equal(ask(opted, 'https://example.test/'), null);
+  });
+
+  it('offers an explicit way out of latched crash-loop Safe Mode', async (t) => {
+    const now = Date.now();
+    const run = await bootFixture(t, {
+      stock: true,
+      crashState: {
+        schemaVersion: 1,
+        recentIncompleteBootTimestampsMs: [],
+        bootInProgressSinceMs: null,
+        safeModeLatched: true,
+        safeModeReason: 'Entered Safe Mode after 3 startups',
+        safeModeEnteredAtMs: now,
+        lastHealthyBootAtMs: null,
+        consecutiveHealthySafeBoots: 0,
+      },
+    });
+    await invoke(run, 'clear-crash-loop');
+    const state = JSON.parse(
+      await fs.readFile(path.join(run.stateDir, 'crash-state.json'), 'utf8'),
+    ) as { safeModeLatched: boolean };
+    assert.equal(state.safeModeLatched, false);
   });
 
   it('serves settings IPC only to its own local page and validates values', async (t) => {

@@ -151,8 +151,7 @@ export function installAerisarRenderer(config: RendererBootConfig): void {
       Object.defineProperty(Function.prototype, 'm', previous);
     }
   };
-  // oxlint-disable-next-line no-extend-native -- webpack's module table is only observable here
-  Object.defineProperty(Function.prototype, 'm', {
+  const intercept = {
     configurable: true,
     enumerable: false,
     set(this: object, modules: unknown) {
@@ -175,9 +174,12 @@ export function installAerisarRenderer(config: RendererBootConfig): void {
           configurable: true,
         });
       }
-      if (done) {
+      // Restore only while the property is still ours; another hook may have replaced it.
+      if (done && Object.getOwnPropertyDescriptor(Function.prototype, 'm')?.set === intercept.set) {
         restore();
       }
     },
-  });
+  };
+  // oxlint-disable-next-line no-extend-native -- webpack's module table is only observable here
+  Object.defineProperty(Function.prototype, 'm', intercept);
 }

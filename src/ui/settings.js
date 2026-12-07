@@ -127,6 +127,9 @@ function modeSelector() {
     slider,
     el('ol', {}, ...detents.map((detent) => el('li', { textContent: detent.label }))),
     note(index >= 0 ? detents[index].summary : 'Memory-first preset'),
+    note(
+      'No performance tweak is verified yet: presets above Stock currently enable only local diagnostics. Workload profiles have nothing to adjust until one is.',
+    ),
   );
   box.dataset.tone = index >= 0 ? detents[index].tone : 'red';
   if (ramAltmanVisible) {
@@ -313,6 +316,14 @@ const views = {
   ],
   Recovery: () => [
     toggle('Safe Mode (applies on restart)', data.settings.draft.safeMode, 'safe-mode'),
+    button('Clear crash-loop Safe Mode', () => {
+      queue = queue.then(async () => {
+        const cleared = await bridge.call('clear-crash-loop');
+        say(
+          cleared ? 'Cleared. Restart Discord to leave Safe Mode.' : 'Could not clear the state.',
+        );
+      });
+    }),
     button('Restart Discord', () => {
       if (confirm('Restart Discord now? Unapplied changes are discarded.')) {
         bridge.call('restart');

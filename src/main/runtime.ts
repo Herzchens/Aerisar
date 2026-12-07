@@ -53,6 +53,8 @@ export interface AerisarRuntime {
   readonly governor: () => { state: WorkloadState; reason: string };
   readonly collectDiagnostics: () => Promise<unknown>;
   readonly exportDiagnostics: () => string;
+  /** User-initiated only. Takes effect on the next start. */
+  readonly clearCrashLoop: () => Promise<boolean>;
 }
 
 function readJson(file: string): Record<string, unknown> {
@@ -287,6 +289,7 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
       const decision = governor.evaluate(Math.max(Date.now(), lastObserved));
       return { state: decision.state, reason: decision.reason };
     },
+    clearCrashLoop: async () => (await crashGuard.recoverFromSafeMode('manual-reset')).ok,
     collectDiagnostics: () => diagnostics.collectSnapshot(),
     exportDiagnostics: () => {
       const report = exportSanitizedDiagnosticsReport({

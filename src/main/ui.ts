@@ -208,6 +208,8 @@ export function installSettingsUi(options: {
         electron.app.relaunch();
         electron.app.quit();
         return null;
+      case 'clear-crash-loop':
+        return runtime.clearCrashLoop();
       case 'sample':
         return runtime.collectDiagnostics();
       case 'export':
