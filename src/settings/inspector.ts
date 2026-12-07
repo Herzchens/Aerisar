@@ -1,6 +1,11 @@
 import type { PolicyResolutionResult } from '../config/resolver.ts';
 import type { TweakRegistry } from '../registry/registry.ts';
-import { TWEAK_CATEGORIES, type TweakCategory, type TweakEffectiveState, type EvidenceMaturity } from '../registry/types.ts';
+import {
+  TWEAK_CATEGORIES,
+  type TweakCategory,
+  type TweakEffectiveState,
+  type EvidenceMaturity,
+} from '../registry/types.ts';
 
 export interface InspectorRow {
   readonly id: string;
@@ -48,7 +53,8 @@ export function buildInspector(
         category,
         maturity: def.maturity,
         requested: decision.requestedChoice,
-        effectiveState: decision.enabled && registry.isActive(def.id) ? 'active' : decision.effectiveState,
+        effectiveState:
+          decision.enabled && registry.isActive(def.id) ? 'active' : decision.effectiveState,
         reason: decision.reason,
         restartRequired: def.restartRequired,
         historicalModuleId: def.historicalModuleId ?? null,

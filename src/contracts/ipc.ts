@@ -8,6 +8,8 @@ export const IPC_CHANNELS = [
   'aerisar:config:cancel',
   'aerisar:config:reset',
   'aerisar:registry:list',
+  'aerisar:compatibility:status',
+  'aerisar:diagnostics:probe',
   'aerisar:diagnostics:summary',
   'aerisar:diagnostics:export',
   'aerisar:recovery:safe-mode',

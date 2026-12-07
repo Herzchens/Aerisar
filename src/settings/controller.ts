@@ -100,9 +100,13 @@ export class SettingsController {
     if (def === undefined) {
       return err(createAerisarError('TWEAK_UNAVAILABLE', 'Unknown tweak'));
     }
-    const row = this.snapshot(id).inspector.flatMap((group) => group.rows).find((item) => item.id === id);
+    const row = this.snapshot(id)
+      .inspector.flatMap((group) => group.rows)
+      .find((item) => item.id === id);
     if (choice === 'enabled' && row?.canRequestEnable !== true) {
-      return err(createAerisarError('TWEAK_UNAVAILABLE', 'Tweak cannot be enabled in current policy'));
+      return err(
+        createAerisarError('TWEAK_UNAVAILABLE', 'Tweak cannot be enabled in current policy'),
+      );
     }
     return this.#store.updateDraft({
       tweakOverrides: { ...this.#store.getDraft().tweakOverrides, [id]: choice },

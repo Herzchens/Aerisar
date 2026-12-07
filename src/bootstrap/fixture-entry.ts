@@ -12,7 +12,6 @@ import {
 import { RingBufferLogger } from '../logging/logger.ts';
 import { TweakRegistry } from '../registry/registry.ts';
 import type { TweakApplicationReport } from '../registry/types.ts';
-
 export interface Phase0BootstrapOptions {
   readonly rawConfig?: unknown;
   readonly capabilities?: RuntimeCapabilities;
@@ -64,7 +63,11 @@ export function bootPhase0Fixture(
 
   const applyReport = registry.applyTargetIds(
     resolution.enabledIds,
-    { capabilities, logger, dryRun, executionPhase: 'startup' },
+    {
+      capabilities,
+      logger,
+      dryRun,
+    },
     committed,
     protectedActivities,
   );
@@ -93,9 +96,6 @@ export function bootPhase0Fixture(
         capabilities,
         logger,
         dryRun,
-        executionPhase: 'startup',
       }),
   });
 }
-
-export * from './offline-runtime.ts';

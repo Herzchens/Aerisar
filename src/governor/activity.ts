@@ -1,7 +1,4 @@
-import {
-  PROTECTED_ACTIVITIES,
-  type ProtectedActivityState,
-} from '../contracts/runtime.ts';
+import { PROTECTED_ACTIVITIES, type ProtectedActivityState } from '../contracts/runtime.ts';
 
 export type WorkloadState = 'foreground' | 'background' | 'tray-idle';
 
@@ -49,12 +46,11 @@ export class ResourceGovernor {
       this.#eligibleSince = null;
       return false;
     }
-    const protectedNow = PROTECTED_ACTIVITIES.some((activity) => input.protectedActivities[activity] !== 'inactive');
+    const protectedNow = PROTECTED_ACTIVITIES.some(
+      (activity) => input.protectedActivities[activity] !== 'inactive',
+    );
     const prior = this.#last;
-    if (
-      protectedNow ||
-      input.state === 'foreground'
-    ) {
+    if (protectedNow || input.state === 'foreground') {
       this.#eligibleSince = null;
     } else if (
       prior === null ||
@@ -92,7 +88,9 @@ export class ResourceGovernor {
     if (state === 'foreground') {
       return blocked('foreground');
     }
-    if (PROTECTED_ACTIVITIES.some((activity) => last.protectedActivities[activity] !== 'inactive')) {
+    if (
+      PROTECTED_ACTIVITIES.some((activity) => last.protectedActivities[activity] !== 'inactive')
+    ) {
       return blocked('protected');
     }
     if (this.#eligibleSince === null || nowMs - this.#eligibleSince < this.#settleMs) {
