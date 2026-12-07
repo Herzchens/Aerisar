@@ -10,7 +10,7 @@ AGENTS.local.md
 
 # Private diagnostics, heap snapshots, and profiles
 Aerisar-Diagnostics/
-diagnostics/
+/diagnostics/
 *.heapsnapshot
 *.heapprofile
 *.cpuprofile
