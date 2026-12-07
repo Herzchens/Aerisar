@@ -197,13 +197,17 @@ export class TweakRegistry {
       }
     }
 
-    // Validate requested target set against maturity, internal conflicts, and prerequisites
-    const eligibleTargets = new Set<string>();
+    // Pre-filter runnable targets before checking mutual conflicts so non-executable entries
+    // do not falsely poison runnable targets.
+    const runnableRequested = new Set<string>();
     for (const def of this.#ordered) {
       if (!requestedSet.has(def.id)) {
         continue;
       }
-      if (def.maturity !== 'verified-stable' && def.maturity !== 'experimental') {
+      if (
+        (def.maturity !== 'verified-stable' && def.maturity !== 'experimental') ||
+        def.implemented === false
+      ) {
         failed.push({
           id: def.id,
           error: createAerisarError(
@@ -214,12 +218,21 @@ export class TweakRegistry {
         });
         continue;
       }
+      runnableRequested.add(def.id);
+    }
+
+    // Validate runnable target set against internal conflicts and prerequisites
+    const eligibleTargets = new Set<string>();
+    for (const def of this.#ordered) {
+      if (!runnableRequested.has(def.id)) {
+        continue;
+      }
 
       const conflicts = this.#symmetricConflicts.get(def.id);
       let conflictingTarget: string | undefined;
       if (conflicts !== undefined) {
         for (const candidateConflict of conflicts) {
-          if (requestedSet.has(candidateConflict)) {
+          if (runnableRequested.has(candidateConflict)) {
             conflictingTarget = candidateConflict;
             break;
           }

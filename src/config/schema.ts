@@ -59,6 +59,19 @@ const OVERRIDE_MAP: ReadonlyMap<string, TweakOverrideChoice> = new Map([
 
 const TWEAK_ID_PATTERN = /^[A-Z][A-Z0-9-]{1,31}$/;
 
+const KNOWN_CONFIG_V1_KEYS: ReadonlySet<string> = new Set([
+  'schemaVersion',
+  'selectedPreset',
+  'workloadProfile',
+  'startupMode',
+  'privacyMode',
+  'typingPrivacy',
+  'safeMode',
+  'allowExperimental',
+  'ramAltmanUnlocked',
+  'tweakOverrides',
+]);
+
 function validateBooleanField(
   obj: Record<string, unknown>,
   fieldName: string,
@@ -116,6 +129,16 @@ export function validateAndParseConfig(raw: unknown): Result<AerisarConfigV1, Ae
     return err(
       createAerisarError('SCHEMA_VALIDATION_FAILED', 'Configuration root must be a plain object'),
     );
+  }
+
+  for (const key of Object.keys(raw)) {
+    if (!KNOWN_CONFIG_V1_KEYS.has(key)) {
+      return err(
+        createAerisarError('SCHEMA_VALIDATION_FAILED', `Unknown configuration field "${key}"`, {
+          metadata: { fieldName: key.slice(0, 64) },
+        }),
+      );
+    }
   }
 
   const schemaVersion = raw['schemaVersion'];

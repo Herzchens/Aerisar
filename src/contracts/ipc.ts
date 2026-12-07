@@ -27,7 +27,10 @@ export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
 
 export const MAX_IPC_PAYLOAD_DEPTH = 8;
 export const MAX_IPC_PAYLOAD_KEYS = 128;
+export const MAX_IPC_PAYLOAD_NODES = 512;
 export const MAX_IPC_STRING_LENGTH = 8192;
+
+const ARRAY_INDEX_KEY_RE = /^(?:0|[1-9]\d*)$/;
 
 export const TRUSTED_DISCORD_HOSTS: ReadonlySet<string> = new Set([
   'discord.com',
@@ -86,6 +89,12 @@ export function validateIpcSender(
     );
   }
 
+  if (sender.frameUrl.includes('\\')) {
+    return err(
+      createAerisarError('IPC_BOUNDARY_REJECTED', 'IPC sender URL contains disallowed backslash'),
+    );
+  }
+
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(sender.frameUrl);
@@ -134,11 +143,23 @@ export function validateIpcSender(
   }
 
   if (parsedUrl.protocol === 'file:') {
-    if (parsedUrl.hostname !== '' || parsedUrl.search !== '' || parsedUrl.hash !== '') {
+    if (sender.frameOrigin !== 'null' && sender.frameOrigin !== 'file://') {
+      return err(
+        createAerisarError('IPC_BOUNDARY_REJECTED', 'Invalid frameOrigin for file:// IPC sender'),
+      );
+    }
+    if (
+      parsedUrl.hostname !== '' ||
+      parsedUrl.pathname.startsWith('//') ||
+      /%2f|%5c|%2e%2e|(?:^|\/)\.\.(?:\/|$)/i.test(sender.frameUrl) ||
+      /%2f|%5c|%2e%2e|(?:^|\/)\.\.(?:\/|$)/i.test(parsedUrl.pathname) ||
+      parsedUrl.search !== '' ||
+      parsedUrl.hash !== ''
+    ) {
       return err(
         createAerisarError(
           'IPC_BOUNDARY_REJECTED',
-          'file:// IPC sender must be a clean local path without host, query, or hash',
+          'file:// IPC sender must be a clean local path without host, UNC prefix, query, or hash',
         ),
       );
     }
@@ -151,11 +172,16 @@ export function validateIpcSender(
 
     let matched = false;
     for (const candidate of trustedFiles) {
+      if (candidate.includes('\\') || /%2f|%5c|%2e%2e|(?:^|\/)\.\.(?:\/|$)/i.test(candidate)) {
+        continue;
+      }
       try {
         const trustedUrl = new URL(candidate);
         if (
           trustedUrl.protocol === 'file:' &&
           trustedUrl.hostname === '' &&
+          !trustedUrl.pathname.startsWith('//') &&
+          !/%2f|%5c|%2e%2e|(?:^|\/)\.\.(?:\/|$)/i.test(trustedUrl.pathname) &&
           trustedUrl.search === '' &&
           trustedUrl.hash === '' &&
           trustedUrl.href === parsedUrl.href
@@ -195,15 +221,26 @@ export function assertSafeJsonStructure(
   value: unknown,
   maxDepth = MAX_IPC_PAYLOAD_DEPTH,
   maxKeys = MAX_IPC_PAYLOAD_KEYS,
+  maxNodes = MAX_IPC_PAYLOAD_NODES,
 ): Result<unknown, AerisarError> {
-  const seen = new WeakSet<object>();
+  const activeAncestors = new WeakSet<object>();
   let keyCount = 0;
+  let nodeCount = 0;
 
   function visit(node: unknown, depth: number): Result<void, AerisarError> {
     if (depth > maxDepth) {
       return err(
         createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload exceeds maximum nesting depth', {
           metadata: { maxDepth },
+        }),
+      );
+    }
+
+    nodeCount += 1;
+    if (nodeCount > maxNodes) {
+      return err(
+        createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload exceeds maximum node count', {
+          metadata: { maxNodes },
         }),
       );
     }
@@ -235,56 +272,96 @@ export function assertSafeJsonStructure(
       );
     }
 
-    if (seen.has(node)) {
+    if (activeAncestors.has(node)) {
       return err(
         createAerisarError('IPC_BOUNDARY_REJECTED', 'Circular reference detected in payload'),
       );
     }
-    seen.add(node);
+    activeAncestors.add(node);
 
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        const res = visit(item, depth + 1);
+    try {
+      if (Array.isArray(node)) {
+        if (node.length > maxNodes) {
+          return err(
+            createAerisarError(
+              'IPC_BOUNDARY_REJECTED',
+              'Payload array exceeds maximum node count',
+              {
+                metadata: { maxNodes },
+              },
+            ),
+          );
+        }
+        for (const key of Object.getOwnPropertyNames(node)) {
+          if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+            return err(
+              createAerisarError(
+                'PROTOTYPE_POLLUTION_REJECTED',
+                'Forbidden prototype key detected in input array',
+                { metadata: { key } },
+              ),
+            );
+          }
+          if (key === 'length') {
+            continue;
+          }
+          const isValidIndex =
+            ARRAY_INDEX_KEY_RE.test(key) && Number(key) >= 0 && Number(key) < node.length;
+          if (!isValidIndex) {
+            return err(
+              createAerisarError(
+                'IPC_BOUNDARY_REJECTED',
+                'Payload array contains unexpected non-index property',
+                { metadata: { key: key.slice(0, 48) } },
+              ),
+            );
+          }
+        }
+        for (const item of node) {
+          const res = visit(item, depth + 1);
+          if (!res.ok) {
+            return res;
+          }
+        }
+        return ok(undefined);
+      }
+
+      if (!isPlainObject(node)) {
+        return err(
+          createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload contains non-plain object instance'),
+        );
+      }
+
+      // Check raw own property names including non-enumerable keys like parsed __proto__
+      const rawKeys = Object.getOwnPropertyNames(node);
+      for (const key of rawKeys) {
+        if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+          return err(
+            createAerisarError(
+              'PROTOTYPE_POLLUTION_REJECTED',
+              'Forbidden prototype key detected in input object',
+              { metadata: { key } },
+            ),
+          );
+        }
+        keyCount += 1;
+        if (keyCount > maxKeys) {
+          return err(
+            createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload exceeds maximum key count', {
+              metadata: { maxKeys },
+            }),
+          );
+        }
+        const res = visit(node[key], depth + 1);
         if (!res.ok) {
           return res;
         }
       }
+
       return ok(undefined);
+    } finally {
+      activeAncestors.delete(node);
     }
-
-    if (!isPlainObject(node)) {
-      return err(
-        createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload contains non-plain object instance'),
-      );
-    }
-
-    // Check raw own property names including non-enumerable keys like parsed __proto__
-    const rawKeys = Object.getOwnPropertyNames(node);
-    for (const key of rawKeys) {
-      if (FORBIDDEN_OBJECT_KEYS.has(key)) {
-        return err(
-          createAerisarError(
-            'PROTOTYPE_POLLUTION_REJECTED',
-            'Forbidden prototype key detected in input object',
-            { metadata: { key } },
-          ),
-        );
-      }
-      keyCount += 1;
-      if (keyCount > maxKeys) {
-        return err(
-          createAerisarError('IPC_BOUNDARY_REJECTED', 'Payload exceeds maximum key count', {
-            metadata: { maxKeys },
-          }),
-        );
-      }
-      const res = visit(node[key], depth + 1);
-      if (!res.ok) {
-        return res;
-      }
-    }
-
-    return ok(undefined);
   }
 
   const validation = visit(value, 0);

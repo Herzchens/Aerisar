@@ -141,6 +141,7 @@ export const PHASE0_BUILTIN_TWEAKS: readonly TweakDefinition[] = [
     description:
       'Experimental candidate to reduce redundant outer map copies during presence batches while preserving exact semantics.',
     maturity: 'experimental',
+    implemented: false,
     supportedPlatforms: SUPPORTED_PLATFORMS,
     supportedTopologies: KNOWN_SAFE_TOPOLOGIES,
     historicalModuleId: '783592',

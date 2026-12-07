@@ -77,12 +77,18 @@ const filesToInspect = [...new Set([...trackedFiles, ...workingFiles])];
 const FORBIDDEN_TRACKED_PATTERNS = [
   /^local_document\//i,
   /^local_/i,
+  /^Aerisar-Diagnostics\//i,
   /(^|\/)(Aerisar|GEMINI|CLAUDE|PROGRESS)\.md$/i,
+  /\.local\.md$/i,
   /\.heapsnapshot$/i,
   /\.heapprofile$/i,
   /\.cpuprofile$/i,
+  /\.etw$/i,
+  /\.etl$/i,
   /\.asar$/i,
   /^\.env($|\.)/i,
+  /\.pem$/i,
+  /\.key$/i,
 ];
 
 for (const file of filesToInspect) {
@@ -121,8 +127,8 @@ try {
 
 // 5. Scan public source, docs, and workflows for personal home paths or Discord token literals
 const PERSONAL_PATH_RE = new RegExp(
-  `(?:[A-Za-z]:\\\\Us` +
-    `ers\\\\(?!sample|test)[^\\s\\\\'"]+|\\/(?:ho` +
+  `(?:[A-Za-z]:(?:\\\\|/)Us` +
+    `ers(?:\\\\|/)(?!sample|test)[^\\s\\\\/'"]+|\\/(?:ho` +
     `me|Us` +
     `ers)\\/(?!runner|sample|test)[^\\s/'"]+)`,
 );

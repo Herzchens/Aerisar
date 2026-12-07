@@ -71,14 +71,42 @@ describe('RAM Altman hidden preset gesture unlock', () => {
     assert.equal(reversed.completedSweeps, 0);
     assert.equal(reversed.sweepInProgress, false);
 
-    // Starting at non-extreme or clicking extreme then clicking stock never counts
+    // Starting at non-extreme or clicking extreme then jumping/releasing at stock never counts
     tracker.beginDrag('user', 'extreme');
     assert.equal(tracker.endDrag('user', 'extreme').completedSweeps, 0);
+    tracker.beginDrag('user', 'extreme');
+    assert.equal(tracker.endDrag('user', 'stock').completedSweeps, 0);
+    tracker.beginDrag('user', 'extreme');
+    tracker.moveDrag('user', 'stock');
+    assert.equal(tracker.endDrag('user', 'stock').completedSweeps, 0);
     tracker.beginDrag('user', 'stock');
     assert.equal(tracker.endDrag('user', 'stock').completedSweeps, 0);
     tracker.beginDrag('user', 'performance');
     tracker.moveDrag('user', 'stock');
     assert.equal(tracker.endDrag('user', 'stock').completedSweeps, 0);
+
+    // Repeated move events on the same detent still count as valid monotonic drag
+    tracker.beginDrag('user', 'extreme');
+    tracker.moveDrag('user', 'balanced');
+    tracker.moveDrag('user', 'balanced');
+    tracker.moveDrag('user', 'stock');
+    assert.equal(tracker.endDrag('user', 'stock').completedSweeps, 1);
+
+    // Starting a new drag while previous drag never completed resets accumulated sweeps
+    tracker.beginDrag('user', 'extreme');
+    tracker.moveDrag('user', 'balanced');
+    const restarted = tracker.beginDrag('user', 'extreme');
+    assert.equal(restarted.completedSweeps, 0);
+    assert.equal(restarted.sweepInProgress, true);
+    tracker.cancelDrag();
+
+    // Ordinary clicks / keyboard stepping reset transient sweeps and never advance unlock
+    performFullSweep(tracker);
+    performFullSweep(tracker);
+    assert.equal(tracker.getSnapshot().completedSweeps, 2);
+    const ordinary = tracker.recordOrdinaryChange();
+    assert.equal(ordinary.completedSweeps, 0);
+    assert.equal(ordinary.unlocked, false);
   });
 
   it('never advances on programmatic hydration or programmatic drags', () => {

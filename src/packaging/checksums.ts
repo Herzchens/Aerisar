@@ -161,6 +161,37 @@ export async function verifySha256SumsInDirectory(
       );
     }
 
+    const statRes = await tryCatchAsync(
+      () => fs.lstat(candidatePath),
+      (cause) =>
+        createAerisarError(
+          'INTEGRITY_MISMATCH',
+          `Failed to stat artifact "${entry.filename}" for checksum verification`,
+          { cause, metadata: { filename: entry.filename } },
+        ),
+    );
+    if (!statRes.ok) {
+      return statRes;
+    }
+    if (statRes.value.isSymbolicLink()) {
+      return err(
+        createAerisarError(
+          'PATH_TRAVERSAL_REJECTED',
+          `Symlink artifact "${entry.filename}" is forbidden during checksum verification`,
+          { metadata: { filename: entry.filename } },
+        ),
+      );
+    }
+    if (!statRes.value.isFile()) {
+      return err(
+        createAerisarError(
+          'INTEGRITY_MISMATCH',
+          `Checksum target "${entry.filename}" is not a regular file`,
+          { metadata: { filename: entry.filename } },
+        ),
+      );
+    }
+
     const fileRead = await tryCatchAsync(
       () => fs.readFile(candidatePath),
       (cause) =>

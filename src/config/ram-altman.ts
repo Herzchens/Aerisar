@@ -11,6 +11,7 @@ const DETENT_INDEX: ReadonlyMap<PerformanceMode, number> = new Map(
 interface ActiveSweepState {
   readonly startedAtExtreme: boolean;
   readonly lastIndex: number;
+  readonly sawIntermediate: boolean;
 }
 
 export interface RamAltmanGestureSnapshot {
@@ -48,12 +49,18 @@ export class RamAltmanGestureTracker {
       return this.getSnapshot();
     }
 
+    if (this.#activeSweep !== null) {
+      // Starting a new drag before the previous sweep completed cleanly is an interrupted sequence.
+      this.resetTransient();
+    }
+
     const index = getDetentIndex(detent);
     const extremeIndex = PERFORMANCE_MODES.length - 1;
     if (index === extremeIndex) {
       this.#activeSweep = {
         startedAtExtreme: true,
         lastIndex: extremeIndex,
+        sawIntermediate: false,
       };
     } else {
       this.resetTransient();
@@ -84,9 +91,14 @@ export class RamAltmanGestureTracker {
       return this.getSnapshot();
     }
 
+    const extremeIndex = PERFORMANCE_MODES.length - 1;
+    const sawIntermediate =
+      this.#activeSweep.sawIntermediate || (nextIndex > 0 && nextIndex < extremeIndex);
+
     this.#activeSweep = {
       startedAtExtreme: this.#activeSweep.startedAtExtreme,
       lastIndex: nextIndex,
+      sawIntermediate,
     };
 
     return this.getSnapshot();
@@ -105,6 +117,7 @@ export class RamAltmanGestureTracker {
     const finalIndex = getDetentIndex(detent);
     const isValidCompletion =
       this.#activeSweep.startedAtExtreme &&
+      this.#activeSweep.sawIntermediate &&
       finalIndex === 0 &&
       finalIndex <= this.#activeSweep.lastIndex;
 
@@ -129,6 +142,11 @@ export class RamAltmanGestureTracker {
   }
 
   leaveSelector(): RamAltmanGestureSnapshot {
+    this.resetTransient();
+    return this.getSnapshot();
+  }
+
+  recordOrdinaryChange(): RamAltmanGestureSnapshot {
     this.resetTransient();
     return this.getSnapshot();
   }

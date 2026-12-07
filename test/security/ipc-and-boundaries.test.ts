@@ -10,6 +10,7 @@ import {
 } from '../../src/contracts/ipc.ts';
 import {
   buildAsarFixture,
+  buildAsarFixtureFromEntries,
   validateAsarArchiveEntryPath,
 } from '../../src/packaging/asar-packager.ts';
 import {
@@ -119,6 +120,52 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       ).ok,
       false,
     );
+    assert.equal(
+      validateIpcSender(
+        {
+          frameOrigin: 'https://evil.example',
+          frameUrl: trustedFile,
+          isMainFrame: true,
+          webContentsType: 'window',
+        },
+        { trustedLocalFileUrls: new Set([trustedFile]) },
+      ).ok,
+      false,
+    );
+    const uncFourSlash = 'file:////attacker.example/share/evil.html';
+    assert.equal(
+      validateIpcSender(
+        {
+          frameOrigin: 'null',
+          frameUrl: uncFourSlash,
+          isMainFrame: true,
+          webContentsType: 'window',
+        },
+        { trustedLocalFileUrls: new Set([uncFourSlash]) },
+      ).ok,
+      false,
+    );
+    assert.equal(
+      validateIpcSender(
+        {
+          frameOrigin: 'null',
+          frameUrl: 'file:///app/aerisar/%2e%2e/settings.html',
+          isMainFrame: true,
+          webContentsType: 'window',
+        },
+        { trustedLocalFileUrls: new Set(['file:///app/aerisar/%2e%2e/settings.html']) },
+      ).ok,
+      false,
+    );
+    assert.equal(
+      validateIpcSender({
+        frameOrigin: 'aerisar://settings',
+        frameUrl: 'aerisar://settings\\@evil.com/index.html',
+        isMainFrame: true,
+        webContentsType: 'window',
+      }).ok,
+      false,
+    );
 
     assert.equal(
       validateIpcSender({
@@ -175,6 +222,28 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       deep = { nested: deep };
     }
     assert.equal(assertSafeJsonStructure(deep).ok, false);
+
+    // Reject oversized arrays exceeding node cap, extra non-index array properties, and prototype-polluted arrays
+    assert.equal(assertSafeJsonStructure(Array.from({ length: 600 }, () => 1)).ok, false);
+
+    const extraPropArray = Object.assign([1, 2], { sneaky: 'extra' }) as unknown;
+    assert.equal(assertSafeJsonStructure(extraPropArray).ok, false);
+
+    const pollutedArray: unknown[] = [1, 2];
+    Object.defineProperty(pollutedArray, '__proto__', {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+    });
+    const pollutedArrayRes = assertSafeJsonStructure(pollutedArray);
+    assert.equal(pollutedArrayRes.ok, false);
+    if (!pollutedArrayRes.ok) {
+      assert.equal(pollutedArrayRes.error.code, 'PROTOTYPE_POLLUTION_REJECTED');
+    }
+
+    // Allow non-circular shared DAG objects within node bounds
+    const sharedLeaf = { ok: true };
+    assert.equal(assertSafeJsonStructure({ a: sharedLeaf, b: sharedLeaf }).ok, true);
   });
 
   it('rejects path traversal in checksums, manifests, and ASAR entry names', async () => {
@@ -213,6 +282,18 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       assert.equal(verifyMismatch.ok, false);
       if (!verifyMismatch.ok) {
         assert.equal(verifyMismatch.error.code, 'INTEGRITY_MISMATCH');
+      }
+
+      // Reject symlink entries during checksum verification
+      const realDir = path.join(tmpDir, 'target-dir');
+      const linkEntry = path.join(tmpDir, 'linked.asar');
+      await fs.mkdir(realDir);
+      await fs.symlink(realDir, linkEntry, process.platform === 'win32' ? 'junction' : 'dir');
+      const linkSums = `${'a'.repeat(64)}  linked.asar\n`;
+      const symlinkVerify = await verifySha256SumsInDirectory(tmpDir, linkSums);
+      assert.equal(symlinkVerify.ok, false);
+      if (!symlinkVerify.ok) {
+        assert.equal(symlinkVerify.error.code, 'PATH_TRAVERSAL_REJECTED');
       }
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
@@ -279,23 +360,129 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       artifacts: [],
     });
     assert.equal(badElectronRangeManifest.ok, false);
+
+    // Reject ASAR packages missing LICENSE/NOTICE/CREDITS.md or mismatched package/manifest metadata
+    const asarCheckTmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aerisar-asar-check-'));
+    try {
+      const incompleteAsar = await buildAsarFixtureFromEntries(
+        path.join(asarCheckTmp, 'missing-legal'),
+        [
+          {
+            archivePath: 'package.json',
+            content: Buffer.from(
+              JSON.stringify({
+                name: 'aerisar-runtime',
+                version: '0.1.0',
+                main: 'index.js',
+                license: 'AGPL-3.0-only',
+              }),
+            ),
+          },
+          { archivePath: 'index.js', content: Buffer.from('module.exports = {};\n') },
+          {
+            archivePath: 'aerisar-manifest.json',
+            content: Buffer.from(
+              JSON.stringify({
+                schemaVersion: 1,
+                name: 'aerisar',
+                version: '0.1.0',
+                channel: 'dev',
+                commitSha: 'abcdef1',
+                license: 'AGPL-3.0-only',
+                supportedPlatforms: ['win32'],
+                supportedDiscordHosts: ['1.0.9271'],
+                supportedElectronRange: '>=33.0.0',
+                artifacts: [],
+              }),
+            ),
+          },
+        ],
+        {
+          version: '0.1.0',
+          channel: 'dev',
+          commitSha: 'abcdef1',
+          supportedPlatforms: ['win32'],
+          supportedDiscordHosts: ['1.0.9271'],
+          supportedElectronRange: '>=33.0.0',
+        },
+      );
+      assert.equal(incompleteAsar.ok, false);
+      if (!incompleteAsar.ok) {
+        assert.equal(incompleteAsar.error.code, 'PACKAGING_FAILED');
+      }
+
+      const mismatchedEmbeddedAsar = await buildAsarFixtureFromEntries(
+        path.join(asarCheckTmp, 'mismatch-host'),
+        [
+          {
+            archivePath: 'package.json',
+            content: Buffer.from(
+              JSON.stringify({
+                name: 'aerisar-runtime',
+                version: '0.1.0',
+                main: 'index.js',
+                license: 'MIT',
+              }),
+            ),
+          },
+          { archivePath: 'index.js', content: Buffer.from('module.exports = {};\n') },
+          { archivePath: 'LICENSE', content: Buffer.from('AGPL-3.0\n') },
+          { archivePath: 'NOTICE', content: Buffer.from('NOTICE\n') },
+          { archivePath: 'CREDITS.md', content: Buffer.from('CREDITS\n') },
+          {
+            archivePath: 'aerisar-manifest.json',
+            content: Buffer.from(
+              JSON.stringify({
+                schemaVersion: 1,
+                name: 'aerisar',
+                version: '0.1.0',
+                channel: 'dev',
+                commitSha: 'abcdef1',
+                license: 'AGPL-3.0-only',
+                supportedPlatforms: ['win32'],
+                supportedDiscordHosts: ['1.0.9271'],
+                supportedElectronRange: '>=33.0.0',
+                artifacts: [],
+              }),
+            ),
+          },
+        ],
+        {
+          version: '0.1.0',
+          channel: 'dev',
+          commitSha: 'abcdef1',
+          supportedPlatforms: ['win32'],
+          supportedDiscordHosts: ['1.0.9271'],
+          supportedElectronRange: '>=33.0.0',
+        },
+      );
+      assert.equal(mismatchedEmbeddedAsar.ok, false);
+    } finally {
+      await fs.rm(asarCheckTmp, { recursive: true, force: true });
+    }
   });
 
   it('refuses packaging directly into live Discord-like resource paths', async () => {
-    const fakeLiveDir = path.join(os.tmpdir(), 'Discord', 'app-1.0.9271', 'resources');
-    const res = await buildAsarFixture({
-      outputDir: fakeLiveDir,
-      version: '0.1.0-alpha.0',
-      channel: 'dev',
-      commitSha: 'abcdef1',
-      bundleCode: Buffer.from('module.exports = {};\n', 'utf8'),
-      licenseText: Buffer.from('AGPL-3.0\n', 'utf8'),
-      noticeText: Buffer.from('NOTICE\n', 'utf8'),
-      creditsText: Buffer.from('CREDITS\n', 'utf8'),
-    });
-    assert.equal(res.ok, false);
-    if (!res.ok) {
-      assert.equal(res.error.code, 'PATH_TRAVERSAL_REJECTED');
+    const fakeLivePaths = [
+      path.join(os.tmpdir(), 'Discord', 'app-1.0.9271', 'resources'),
+      path.join(os.tmpdir(), 'usr', 'share', 'discord', 'resources'),
+      path.join(os.tmpdir(), 'Applications', 'Discord.app', 'Contents', 'Resources'),
+    ];
+    for (const fakeLiveDir of fakeLivePaths) {
+      const res = await buildAsarFixture({
+        outputDir: fakeLiveDir,
+        version: '0.1.0-alpha.0',
+        channel: 'dev',
+        commitSha: 'abcdef1',
+        bundleCode: Buffer.from('module.exports = {};\n', 'utf8'),
+        licenseText: Buffer.from('AGPL-3.0\n', 'utf8'),
+        noticeText: Buffer.from('NOTICE\n', 'utf8'),
+        creditsText: Buffer.from('CREDITS\n', 'utf8'),
+      });
+      assert.equal(res.ok, false, fakeLiveDir);
+      if (!res.ok) {
+        assert.equal(res.error.code, 'PATH_TRAVERSAL_REJECTED');
+      }
     }
   });
 });

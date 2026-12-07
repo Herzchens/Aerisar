@@ -185,6 +185,18 @@ describe('TweakRegistry and Policy Resolution', () => {
       topology: 'unknown',
     });
     assert.deepEqual(unknownTopology.enabledIds, []);
+
+    // Even with allowExperimental: true, unimplemented OPT-001 stays not-implemented in Phase 0
+    const allowExpRes = resolvePolicy(
+      { ...extremeConfig, allowExperimental: true },
+      registryRes.value,
+      PHASE0_FIXTURE_CAPABILITIES,
+    );
+    assert.equal(allowExpRes.enabledIds.includes('OPT-001'), false);
+    assert.equal(
+      allowExpRes.decisions.find((d) => d.id === 'OPT-001')?.effectiveState,
+      'not-implemented',
+    );
   });
 
   it('enforces Safe Mode, protected activity guards, and symmetric conflicts', () => {
@@ -274,6 +286,132 @@ describe('TweakRegistry and Policy Resolution', () => {
     assert.equal(dualOverrideConflict.conflicts.length, 1);
   });
 
+  it('prevents blocked tweaks and failed-prerequisite dependents from suppressing live tweaks', () => {
+    const regRes = TweakRegistry.create([
+      makeStubTweak({
+        id: 'BASE-TIER3',
+        baselineStockEquivalent: true,
+        defaultPresets: ['balanced'],
+        conflictsWith: ['X-TIER2'],
+      }),
+      makeStubTweak({
+        id: 'X-TIER2',
+        defaultPresets: [],
+        conflictsWith: ['Y-TIER1', 'PREREQ-P'],
+      }),
+      makeStubTweak({
+        id: 'Y-TIER1',
+        defaultPresets: ['balanced'],
+      }),
+      makeStubTweak({
+        id: 'PREREQ-P',
+        defaultPresets: ['balanced'],
+      }),
+      makeStubTweak({
+        id: 'DEP-C',
+        prerequisites: ['PREREQ-P'],
+        defaultPresets: [],
+        conflictsWith: ['Z-TIER1'],
+      }),
+      makeStubTweak({
+        id: 'Z-TIER1',
+        defaultPresets: ['balanced'],
+      }),
+      makeStubTweak({
+        id: 'MEM-WIN-ONLY',
+        category: 'memory-cache',
+        memoryFirstEligible: true,
+        supportedPlatforms: ['win32'],
+        protectedByActivities: ['voice'],
+        defaultPresets: [],
+      }),
+    ]);
+    assert.equal(regRes.ok, true);
+    if (!regRes.ok) {
+      return;
+    }
+
+    // BASE-TIER3 blocks X-TIER2, so Y-TIER1 and PREREQ-P survive; DEP-C is explicitly enabled and runs
+    const tier3Res = resolvePolicy(
+      {
+        ...DEFAULT_CONFIG_V1,
+        selectedPreset: 'balanced',
+        tweakOverrides: { 'X-TIER2': 'enabled', 'DEP-C': 'enabled' },
+      },
+      regRes.value,
+      PHASE0_FIXTURE_CAPABILITIES,
+    );
+    assert.equal(tier3Res.enabledIds.includes('BASE-TIER3'), true);
+    assert.equal(tier3Res.enabledIds.includes('X-TIER2'), false);
+    assert.equal(tier3Res.enabledIds.includes('Y-TIER1'), true);
+    assert.equal(tier3Res.enabledIds.includes('PREREQ-P'), true);
+    assert.equal(tier3Res.enabledIds.includes('DEP-C'), true);
+    assert.equal(tier3Res.enabledIds.includes('Z-TIER1'), false);
+
+    // If PREREQ-P is disabled, DEP-C (tier 2) cannot activate and must NOT suppress Z-TIER1 (tier 1)
+    const deadPrereqRes = resolvePolicy(
+      {
+        ...DEFAULT_CONFIG_V1,
+        selectedPreset: 'balanced',
+        tweakOverrides: { 'PREREQ-P': 'disabled', 'DEP-C': 'enabled' },
+      },
+      regRes.value,
+      PHASE0_FIXTURE_CAPABILITIES,
+    );
+    assert.equal(deadPrereqRes.enabledIds.includes('DEP-C'), false);
+    assert.equal(deadPrereqRes.enabledIds.includes('Z-TIER1'), true);
+
+    // Multi-level chain: P -> M -> G where P loses conflict to X-TIER2, and G conflicts with Z-TIER1;
+    // neither M nor G may stay active and Z-TIER1 must remain active.
+    const multiChainRegRes = TweakRegistry.create([
+      makeStubTweak({ id: 'X-WIN', defaultPresets: [] }),
+      makeStubTweak({ id: 'P-ROOT', defaultPresets: ['balanced'], conflictsWith: ['X-WIN'] }),
+      makeStubTweak({ id: 'M-MID', prerequisites: ['P-ROOT'], defaultPresets: ['balanced'] }),
+      makeStubTweak({
+        id: 'G-LEAF',
+        prerequisites: ['M-MID'],
+        defaultPresets: [],
+        conflictsWith: ['Z-SURVIVE'],
+      }),
+      makeStubTweak({ id: 'Z-SURVIVE', defaultPresets: ['balanced'] }),
+    ]);
+    assert.equal(multiChainRegRes.ok, true);
+    if (multiChainRegRes.ok) {
+      const chainRes = resolvePolicy(
+        {
+          ...DEFAULT_CONFIG_V1,
+          selectedPreset: 'balanced',
+          tweakOverrides: { 'X-WIN': 'enabled', 'G-LEAF': 'enabled' },
+        },
+        multiChainRegRes.value,
+        PHASE0_FIXTURE_CAPABILITIES,
+      );
+      assert.equal(chainRes.enabledIds.includes('X-WIN'), true);
+      assert.equal(chainRes.enabledIds.includes('P-ROOT'), false);
+      assert.equal(chainRes.enabledIds.includes('M-MID'), false);
+      assert.equal(chainRes.enabledIds.includes('G-LEAF'), false);
+      assert.equal(chainRes.enabledIds.includes('Z-SURVIVE'), true);
+    }
+
+    // RAM Altman summary must respect platform compatibility and protected activity guards
+    const linuxRamAltman = resolvePolicy(
+      { ...DEFAULT_CONFIG_V1, ramAltmanUnlocked: true, selectedPreset: 'ram-altman' },
+      regRes.value,
+      { ...PHASE0_FIXTURE_CAPABILITIES, platform: 'linux' },
+    );
+    assert.deepEqual(linuxRamAltman.ramAltman.eligibleVerifiedTweaks, []);
+    assert.equal(linuxRamAltman.ramAltman.blockedMemoryTweaks.includes('MEM-WIN-ONLY'), true);
+
+    const voiceRamAltman = resolvePolicy(
+      { ...DEFAULT_CONFIG_V1, ramAltmanUnlocked: true, selectedPreset: 'ram-altman' },
+      regRes.value,
+      PHASE0_FIXTURE_CAPABILITIES,
+      { ...DEFAULT_PROTECTED_ACTIVITIES, voice: true },
+    );
+    assert.deepEqual(voiceRamAltman.ramAltman.eligibleVerifiedTweaks, []);
+    assert.equal(voiceRamAltman.ramAltman.blockedMemoryTweaks.includes('MEM-WIN-ONLY'), true);
+  });
+
   it('enforces prerequisites and conflict invariants on direct applyTargetIds calls', () => {
     const registryRes = TweakRegistry.create([
       makeStubTweak({
@@ -324,6 +462,19 @@ describe('TweakRegistry and Policy Resolution', () => {
     assert.deepEqual(switchReport.revertedIds, ['PAIR-A']);
     assert.deepEqual(switchReport.appliedIds, ['PAIR-B']);
     assert.deepEqual(registryRes.value.getActiveIds(), ['PAIR-B']);
+
+    // Unimplemented/research tweak conflicting with a runnable target fails only itself
+    const mixedRegRes = TweakRegistry.create([
+      makeStubTweak({ id: 'RUNNABLE', conflictsWith: ['RESEARCH-ONLY'] }),
+      makeStubTweak({ id: 'RESEARCH-ONLY', maturity: 'research' }),
+    ]);
+    assert.equal(mixedRegRes.ok, true);
+    if (mixedRegRes.ok) {
+      const mixedReport = mixedRegRes.value.applyTargetIds(['RUNNABLE', 'RESEARCH-ONLY'], ctx);
+      assert.deepEqual(mixedReport.appliedIds, ['RUNNABLE']);
+      assert.equal(mixedReport.failed.length, 1);
+      assert.equal(mixedReport.failed[0]?.id, 'RESEARCH-ONLY');
+    }
   });
 
   it('keeps prerequisite active if an active dependent fails to revert', () => {

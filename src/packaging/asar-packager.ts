@@ -79,9 +79,17 @@ function assertNotLiveDiscordPath(targetPath: string): Result<void, AerisarError
   const normalized = path.resolve(targetPath).replace(/\\/g, '/').toLowerCase();
   if (
     normalized.includes('/appdata/local/discord') ||
+    normalized.includes('/appdata/roaming/discord') ||
     normalized.includes('/discordcanary') ||
     normalized.includes('/discordptb') ||
-    /\/app-1\.0\.\d+\/resources(?:\/|$)/.test(normalized)
+    normalized.includes('/discorddevelopment') ||
+    normalized.includes('/.config/discord') ||
+    normalized.includes('/usr/share/discord') ||
+    normalized.includes('/opt/discord') ||
+    normalized.includes('com.discordapp.discord') ||
+    /\/applications\/discord(?:\s+(?:ptb|canary|development))?\.app(?:\/|$)/.test(normalized) ||
+    /\/discord(?:canary|ptb|development)?\/app-\d+\.\d+\.\d+(?:\/|$)/.test(normalized) ||
+    /\/app-\d+\.\d+\.\d+\/resources(?:\/|$)/.test(normalized)
   ) {
     return err(
       createAerisarError(
@@ -436,7 +444,18 @@ export async function verifyAsarFixture(
       const pkgBytes = extractFile(asarPath, 'package.json');
       const indexBytes = extractFile(asarPath, 'index.js');
       const embeddedManifestBytes = extractFile(asarPath, 'aerisar-manifest.json');
-      return { entries, pkgBytes, indexBytes, embeddedManifestBytes };
+      const licenseBytes = extractFile(asarPath, 'LICENSE');
+      const noticeBytes = extractFile(asarPath, 'NOTICE');
+      const creditsBytes = extractFile(asarPath, 'CREDITS.md');
+      return {
+        entries,
+        pkgBytes,
+        indexBytes,
+        embeddedManifestBytes,
+        licenseBytes,
+        noticeBytes,
+        creditsBytes,
+      };
     },
     (cause) =>
       createAerisarError('PACKAGING_FAILED', 'Failed to inspect app.asar contents', { cause }),
@@ -445,12 +464,39 @@ export async function verifyAsarFixture(
     return listedRes;
   }
 
+  const entrySet = new Set<string>();
   for (const rawEntry of listedRes.value.entries) {
     const cleanEntry = rawEntry.replace(/^\/+/, '');
     const check = validateAsarArchiveEntryPath(cleanEntry);
     if (!check.ok) {
       return check;
     }
+    entrySet.add(check.value);
+  }
+
+  for (const requiredEntry of ALLOWED_ASAR_ARCHIVE_FILES) {
+    if (!entrySet.has(requiredEntry)) {
+      return err(
+        createAerisarError(
+          'PACKAGING_FAILED',
+          `app.asar is missing required archive entry "${requiredEntry}"`,
+          { metadata: { missingEntry: requiredEntry } },
+        ),
+      );
+    }
+  }
+
+  if (
+    listedRes.value.licenseBytes.byteLength === 0 ||
+    listedRes.value.noticeBytes.byteLength === 0 ||
+    listedRes.value.creditsBytes.byteLength === 0
+  ) {
+    return err(
+      createAerisarError(
+        'PACKAGING_FAILED',
+        'app.asar legal/attribution files (LICENSE, NOTICE, CREDITS.md) must be non-empty',
+      ),
+    );
   }
 
   const embeddedPkgRes = tryCatch(
@@ -467,10 +513,15 @@ export async function verifyAsarFixture(
     typeof embeddedPkg !== 'object' ||
     embeddedPkg === null ||
     !('main' in embeddedPkg) ||
-    embeddedPkg.main !== 'index.js'
+    embeddedPkg.main !== 'index.js' ||
+    !('license' in embeddedPkg) ||
+    embeddedPkg.license !== 'AGPL-3.0-only'
   ) {
     return err(
-      createAerisarError('PACKAGING_FAILED', 'app.asar package.json must declare main: "index.js"'),
+      createAerisarError(
+        'PACKAGING_FAILED',
+        'app.asar package.json must declare main: "index.js" and license: "AGPL-3.0-only"',
+      ),
     );
   }
 
@@ -494,10 +545,27 @@ export async function verifyAsarFixture(
     return validEmbedded;
   }
 
+  const platformsMatch =
+    validEmbedded.value.supportedPlatforms.length ===
+      validManifest.value.supportedPlatforms.length &&
+    validEmbedded.value.supportedPlatforms.every(
+      (plat, i) => plat === validManifest.value.supportedPlatforms[i],
+    );
+  const hostsMatch =
+    validEmbedded.value.supportedDiscordHosts.length ===
+      validManifest.value.supportedDiscordHosts.length &&
+    validEmbedded.value.supportedDiscordHosts.every(
+      (host, i) => host === validManifest.value.supportedDiscordHosts[i],
+    );
+
   if (
     validEmbedded.value.version !== validManifest.value.version ||
     validEmbedded.value.channel !== validManifest.value.channel ||
-    validEmbedded.value.commitSha !== validManifest.value.commitSha
+    validEmbedded.value.commitSha !== validManifest.value.commitSha ||
+    validEmbedded.value.supportedElectronRange !== validManifest.value.supportedElectronRange ||
+    validEmbedded.value.artifacts.length !== 0 ||
+    !platformsMatch ||
+    !hostsMatch
   ) {
     return err(
       createAerisarError(

@@ -58,6 +58,7 @@ export interface TweakDefinition {
   readonly title: string;
   readonly description: string;
   readonly maturity: EvidenceMaturity;
+  readonly implemented?: boolean;
   readonly baselineStockEquivalent?: boolean;
   readonly supportedPlatforms: readonly SupportedPlatform[];
   readonly supportedTopologies: readonly HostTopologyKind[];

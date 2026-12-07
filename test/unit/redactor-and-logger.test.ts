@@ -10,11 +10,11 @@ import {
 
 describe('Redactor and RingBufferLogger', () => {
   it('redacts Discord tokens, auth schemes, emails, private keys, quoted secrets, and paths with spaces', () => {
-    const fakeMfaToken = ['mfa', 'AbCdEfGhIjKlMnOpQrStUvWxYz012345'].join('.');
+    const fakeMfaToken = ['mfa', 'AbCdEfGhIjKlMnOpQrS-'].join('.');
     const fakeUserToken = [
-      'MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0',
+      'OTk4ODc3NjY1NTQ0MzMyMjEx',
       'AbCdEf',
-      'GhIjKlMnOpQrStUvWxYz0123456',
+      'GhIjKlMnOpQrStUvWxYz012345-',
     ].join('.');
     const winHomePath = [
       'C:',
@@ -28,6 +28,7 @@ describe('Redactor and RingBufferLogger', () => {
     const posixHomePath = ['', 'home', 'Alice Smith', '.config', 'discord', 'Local_Storage'].join(
       '/',
     );
+    const spacedClausePath = `${['', 'home', 'Alice Smith', 'My Secret Folder'].join('/')} while starting`;
     const quotedPosixPath = `'${['', 'Users', 'Alice Smith', 'Application Support', 'discord'].join('/')}'`;
     const pemBlock = [
       '-----BEGIN OPENSSH PRIVATE KEY-----',
@@ -41,21 +42,29 @@ describe('Redactor and RingBufferLogger', () => {
       'Authorization: Bearer supersecretbearervalue12345',
       'password="hunter123"',
       `{"token":"json-secret-value","secret":'single quote secret'}`,
+      'escaped="{\\"token\\":\\"escaped-secret-val\\"}"',
+      'discord_token=compoundSecret123 clientSecret=compoundSecret456',
       'email=alice@example.org',
       winHomePath,
-      winBareHome,
+      `${winBareHome} today`,
       posixHomePath,
+      spacedClausePath,
       quotedPosixPath,
       pemBlock,
     ].join(' | ');
 
     const redacted = redactString(input, 4000);
     assert.equal(redacted.includes(fakeMfaToken), false);
+    assert.equal(redacted.includes('AbCdEfGhIjKlMnOpQrS-'), false);
     assert.equal(redacted.includes(fakeUserToken), false);
+    assert.equal(redacted.includes('GhIjKlMnOpQrStUvWxYz012345-'), false);
     assert.equal(redacted.includes('supersecretbearervalue12345'), false);
     assert.equal(redacted.includes('hunter123'), false);
     assert.equal(redacted.includes('json-secret-value'), false);
     assert.equal(redacted.includes('single quote secret'), false);
+    assert.equal(redacted.includes('escaped-secret-val'), false);
+    assert.equal(redacted.includes('compoundSecret123'), false);
+    assert.equal(redacted.includes('compoundSecret456'), false);
     assert.equal(redacted.includes('alice@example.org'), false);
     assert.equal(redacted.includes('Alice'), false);
     assert.equal(redacted.includes('Smith'), false);
@@ -63,9 +72,12 @@ describe('Redactor and RingBufferLogger', () => {
     assert.equal(redacted.includes('Jones'), false);
     assert.equal(redacted.includes('Private Proj'), false);
     assert.equal(redacted.includes('secret doc.txt'), false);
+    assert.equal(redacted.includes('My Secret Folder'), false);
     assert.equal(redacted.includes('Application Support'), false);
     assert.equal(redacted.includes('.config'), false);
     assert.equal(redacted.includes('Local_Storage'), false);
+    assert.equal(redacted.includes('while starting'), true);
+    assert.equal(redacted.includes('today'), true);
     assert.equal(redacted.includes('b3BlbnNzaC1rZXktdjEAAAA='), false);
     assert.equal(redacted.includes('[REDACTED:TOKEN]'), true);
     assert.equal(redacted.includes('[REDACTED:EMAIL]'), true);
@@ -76,9 +88,14 @@ describe('Redactor and RingBufferLogger', () => {
   it('strips sensitive object keys, handles circular graphs, and caps depth/arrays', () => {
     const circular: Record<string, unknown> = {
       safeCount: 5,
+      causeMessage: 'non-sensitive diagnostic text',
       token: 'should-not-appear',
+      discordToken: 'compound-secret-token',
+      rawMessage: 'private chat content',
       raw_event: { secretContent: 'hello' },
       username: 'sensitive-user',
+      rawBuffer: Buffer.from('secret-bytes'),
+      recordedAt: new Date('2026-12-07T00:00:00.000Z'),
     };
     circular['self'] = circular;
 
@@ -86,9 +103,14 @@ describe('Redactor and RingBufferLogger', () => {
     assert.equal(isSanitizedRecord(sanitized), true);
     if (isSanitizedRecord(sanitized)) {
       assert.equal(sanitized['safeCount'], 5);
+      assert.equal(sanitized['causeMessage'], 'non-sensitive diagnostic text');
       assert.equal(sanitized['token'], REDACTED_MARKER);
+      assert.equal(sanitized['discordToken'], REDACTED_MARKER);
+      assert.equal(sanitized['rawMessage'], REDACTED_MARKER);
       assert.equal(sanitized['raw_event'], REDACTED_MARKER);
       assert.equal(sanitized['username'], REDACTED_MARKER);
+      assert.equal(sanitized['rawBuffer'], '[Binary data (12 bytes)]');
+      assert.equal(sanitized['recordedAt'], '2026-12-07T00:00:00.000Z');
       assert.equal(sanitized['self'], '[Circular]');
     }
 

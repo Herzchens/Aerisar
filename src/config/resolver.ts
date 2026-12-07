@@ -84,8 +84,6 @@ interface CandidateDecision {
   readonly presetActive: boolean;
   readonly priorityTier: 1 | 2 | 3; // 3 = baseline stock-equivalent, 2 = explicit override, 1 = preset default
   readonly activationReason: string;
-  blockedState?: TweakEffectiveState;
-  blockedReason?: string;
 }
 
 export function resolvePolicy(
@@ -177,6 +175,11 @@ export function resolvePolicy(
       continue;
     }
 
+    if (def.implemented === false) {
+      rejectGate('not-implemented', 'Unavailable: implementation pending verification');
+      continue;
+    }
+
     if (requestedChoice === 'disabled') {
       rejectGate('disabled', 'Disabled by explicit per-tweak override');
       continue;
@@ -216,50 +219,158 @@ export function resolvePolicy(
     });
   }
 
-  // Pass 2: Resolve conflicts by priority tier (baseline > explicit override > preset default).
-  // Equal-tier conflicts fail closed for both entries and record an explicit conflict diagnostics item.
-  const recordedConflictPairs = new Set<string>();
-  const conflicts: PolicyConflictRecord[] = [];
+  // Pass 2 & 3: Iteratively prune unsatisfied prerequisites and resolve conflicts from
+  // highest tier down (baseline > explicit override > preset default) until fixed point.
+  // If a lower-tier conflict loser breaks a dependent's prerequisite, the dependent is pruned
+  // and conflicts are recomputed so dead dependents never falsely suppress live tweaks.
+  const permanentlyRejected = new Map<
+    string,
+    { readonly state: TweakEffectiveState; readonly reason: string }
+  >();
+  let finalSurvivors = new Map<string, CandidateDecision>();
+  let finalTierBlocked = new Map<
+    string,
+    { readonly state: TweakEffectiveState; readonly reason: string }
+  >();
+  let finalConflicts: PolicyConflictRecord[] = [];
 
-  for (const candidate of candidateById.values()) {
-    const conflictIds = symmetricConflicts.get(candidate.def.id);
-    if (conflictIds === undefined) {
-      continue;
+  for (let iteration = 0; iteration <= tweaks.length; iteration += 1) {
+    const working = new Map<string, CandidateDecision>();
+    for (const def of tweaks) {
+      const candidate = candidateById.get(def.id);
+      if (candidate !== undefined && !permanentlyRejected.has(def.id)) {
+        working.set(def.id, candidate);
+      }
     }
 
-    for (const otherId of conflictIds) {
-      const other = candidateById.get(otherId);
-      if (other === undefined) {
+    // Topological prerequisite pruning over surviving candidates
+    for (const def of tweaks) {
+      if (!working.has(def.id)) {
         continue;
       }
+      const missingPrereq = def.prerequisites.find((prereqId) => !working.has(prereqId));
+      if (missingPrereq !== undefined) {
+        working.delete(def.id);
+        permanentlyRejected.set(def.id, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+        });
+      }
+    }
 
-      if (other.priorityTier > candidate.priorityTier) {
-        candidate.blockedState = 'skipped-incompatible';
-        candidate.blockedReason = `Skipped: superseded by higher-precedence conflicting tweak "${other.def.id}"`;
-      } else if (other.priorityTier === candidate.priorityTier) {
-        candidate.blockedState = 'skipped-incompatible';
-        candidate.blockedReason = `Skipped: equal-precedence conflict with "${other.def.id}"`;
+    const survivors = new Map(working);
+    const tierBlocked = new Map<
+      string,
+      { readonly state: TweakEffectiveState; readonly reason: string }
+    >();
+    const tierConflicts: PolicyConflictRecord[] = [];
+    const recordedConflictPairs = new Set<string>();
 
-        const pairKey =
-          candidate.def.id < other.def.id
-            ? `${candidate.def.id}::${other.def.id}`
-            : `${other.def.id}::${candidate.def.id}`;
-        if (!recordedConflictPairs.has(pairKey)) {
-          recordedConflictPairs.add(pairKey);
-          const sortedPair: readonly [string, string] =
-            candidate.def.id < other.def.id
-              ? [candidate.def.id, other.def.id]
-              : [other.def.id, candidate.def.id];
-          conflicts.push({
-            tweakIds: sortedPair,
-            reason: `Equal-precedence conflict between "${sortedPair[0]}" and "${sortedPair[1]}"`,
-          });
+    for (const tier of [3, 2, 1] as const) {
+      const higherBlocked: Array<readonly [string, string]> = [];
+      for (const def of tweaks) {
+        const candidate = survivors.get(def.id);
+        if (candidate === undefined || candidate.priorityTier !== tier) {
+          continue;
+        }
+        const conflictIds = symmetricConflicts.get(def.id);
+        if (conflictIds === undefined) {
+          continue;
+        }
+        let supersedingId: string | undefined;
+        for (const otherDef of tweaks) {
+          if (!conflictIds.has(otherDef.id)) {
+            continue;
+          }
+          const other = survivors.get(otherDef.id);
+          if (other !== undefined && other.priorityTier > tier) {
+            supersedingId = otherDef.id;
+            break;
+          }
+        }
+        if (supersedingId !== undefined) {
+          higherBlocked.push([def.id, supersedingId]);
         }
       }
+
+      for (const [blockedId, blockerId] of higherBlocked) {
+        survivors.delete(blockedId);
+        tierBlocked.set(blockedId, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: superseded by higher-precedence conflicting tweak "${blockerId}"`,
+        });
+      }
+
+      const equalBlocked: Array<readonly [string, string]> = [];
+      for (const def of tweaks) {
+        const candidate = survivors.get(def.id);
+        if (candidate === undefined || candidate.priorityTier !== tier) {
+          continue;
+        }
+        const conflictIds = symmetricConflicts.get(def.id);
+        if (conflictIds === undefined) {
+          continue;
+        }
+        let firstEqualConflict: string | undefined;
+        for (const otherDef of tweaks) {
+          if (!conflictIds.has(otherDef.id)) {
+            continue;
+          }
+          const other = survivors.get(otherDef.id);
+          if (other !== undefined && other.priorityTier === tier) {
+            if (firstEqualConflict === undefined) {
+              firstEqualConflict = otherDef.id;
+            }
+            const sortedPair: readonly [string, string] =
+              def.id < otherDef.id ? [def.id, otherDef.id] : [otherDef.id, def.id];
+            const pairKey = `${sortedPair[0]}::${sortedPair[1]}`;
+            if (!recordedConflictPairs.has(pairKey)) {
+              recordedConflictPairs.add(pairKey);
+              tierConflicts.push({
+                tweakIds: sortedPair,
+                reason: `Equal-precedence conflict between "${sortedPair[0]}" and "${sortedPair[1]}"`,
+              });
+            }
+          }
+        }
+        if (firstEqualConflict !== undefined) {
+          equalBlocked.push([def.id, firstEqualConflict]);
+        }
+      }
+
+      for (const [blockedId, peerId] of equalBlocked) {
+        survivors.delete(blockedId);
+        tierBlocked.set(blockedId, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: equal-precedence conflict with "${peerId}"`,
+        });
+      }
+    }
+
+    let prunedByLostPrereq = false;
+    for (const def of tweaks) {
+      if (!working.has(def.id)) {
+        continue;
+      }
+      const missingPrereq = def.prerequisites.find((prereqId) => !survivors.has(prereqId));
+      if (missingPrereq !== undefined) {
+        survivors.delete(def.id);
+        permanentlyRejected.set(def.id, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+        });
+        prunedByLostPrereq = true;
+      }
+    }
+
+    if (!prunedByLostPrereq) {
+      finalSurvivors = survivors;
+      finalTierBlocked = tierBlocked;
+      finalConflicts = tierConflicts;
+      break;
     }
   }
 
-  // Pass 3: Propagate prerequisite checks in topological order so dependents of blocked tweaks also fail closed.
   const enabledSet = new Set<string>();
   const decisions: ResolvedTweakDecision[] = [];
 
@@ -275,21 +386,35 @@ export function resolvePolicy(
       continue;
     }
 
-    if (candidate.blockedState !== undefined && candidate.blockedReason !== undefined) {
+    const permBlocked = permanentlyRejected.get(def.id);
+    if (permBlocked !== undefined) {
       decisions.push({
         id: def.id,
         definition: def,
         requestedChoice: candidate.requestedChoice,
         presetDefaultActive: candidate.presetActive,
         enabled: false,
-        effectiveState: candidate.blockedState,
-        reason: candidate.blockedReason,
+        effectiveState: permBlocked.state,
+        reason: permBlocked.reason,
       });
       continue;
     }
 
-    const missingPrereq = def.prerequisites.find((prereqId) => !enabledSet.has(prereqId));
-    if (missingPrereq !== undefined) {
+    const conflictBlocked = finalTierBlocked.get(def.id);
+    if (conflictBlocked !== undefined) {
+      decisions.push({
+        id: def.id,
+        definition: def,
+        requestedChoice: candidate.requestedChoice,
+        presetDefaultActive: candidate.presetActive,
+        enabled: false,
+        effectiveState: conflictBlocked.state,
+        reason: conflictBlocked.reason,
+      });
+      continue;
+    }
+
+    if (!finalSurvivors.has(def.id)) {
       decisions.push({
         id: def.id,
         definition: def,
@@ -297,7 +422,7 @@ export function resolvePolicy(
         presetDefaultActive: candidate.presetActive,
         enabled: false,
         effectiveState: 'skipped-incompatible',
-        reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+        reason: 'Skipped: unresolved policy constraint',
       });
       continue;
     }
@@ -314,12 +439,30 @@ export function resolvePolicy(
     });
   }
 
-  const eligibleVerifiedTweaks = tweaks
-    .filter((t) => t.memoryFirstEligible && t.maturity === 'verified-stable')
-    .map((t) => t.id);
+  const eligibleVerifiedSet = new Set(
+    tweaks
+      .filter((t) => {
+        if (!t.memoryFirstEligible || t.maturity !== 'verified-stable' || t.implemented === false) {
+          return false;
+        }
+        if (effectivePreset === 'ram-altman') {
+          return enabledSet.has(t.id);
+        }
+        return (
+          isCapabilityCompatible(t, capabilities) &&
+          !config.safeMode &&
+          findBlockingProtectedActivity(t, protectedActivities) === undefined
+        );
+      })
+      .map((t) => t.id),
+  );
+  const eligibleVerifiedTweaks = [...eligibleVerifiedSet];
 
   const blockedMemoryTweaks = tweaks
-    .filter((t) => t.category === 'memory-cache' && t.maturity !== 'verified-stable')
+    .filter(
+      (t) =>
+        (t.memoryFirstEligible || t.category === 'memory-cache') && !eligibleVerifiedSet.has(t.id),
+    )
     .map((t) => t.id);
 
   const ramAltmanActive = effectivePreset === 'ram-altman' && !config.safeMode;
@@ -343,7 +486,7 @@ export function resolvePolicy(
     safeModeActive: config.safeMode,
     decisions,
     enabledIds: [...enabledSet],
-    conflicts,
+    conflicts: finalConflicts,
     ramAltman: {
       active: ramAltmanActive,
       unlocked: config.ramAltmanUnlocked,

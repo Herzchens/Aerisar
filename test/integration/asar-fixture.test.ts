@@ -41,6 +41,22 @@ describe('Integration: Phase 0 bootstrap fixture and deterministic ASAR packagin
       assert.equal(corruptBoot.value.usedConfigFallback, true);
       assert.equal(corruptBoot.value.resolution.effectivePreset, 'stock');
     }
+
+    const expBoot = bootPhase0Fixture({
+      rawConfig: {
+        schemaVersion: 1,
+        allowExperimental: true,
+        tweakOverrides: { 'OPT-001': 'enabled' },
+      },
+    });
+    assert.equal(expBoot.ok, true);
+    if (expBoot.ok) {
+      assert.equal(expBoot.value.applyReport.failed.length, 0);
+      assert.equal(
+        expBoot.value.resolution.decisions.find((d) => d.id === 'OPT-001')?.effectiveState,
+        'not-implemented',
+      );
+    }
   });
 
   it('builds deterministic app.asar, verifies SHA256SUMS + manifest, and executes standalone CJS bundle without node_modules', async () => {

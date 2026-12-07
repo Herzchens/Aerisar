@@ -60,6 +60,12 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
       assert.equal(protoRes.error.code, 'PROTOTYPE_POLLUTION_REJECTED');
     }
 
+    const unknownKey = validateAndParseConfig({ schemaVersion: 1, safemode: true });
+    assert.equal(unknownKey.ok, false);
+    if (!unknownKey.ok) {
+      assert.equal(unknownKey.error.code, 'SCHEMA_VALIDATION_FAILED');
+    }
+
     const fallback = parseConfigWithFallback({ schemaVersion: 'broken' });
     assert.equal(fallback.usedFallback, true);
     assert.deepEqual(fallback.config, DEFAULT_CONFIG_V1);
@@ -74,12 +80,31 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
     }
 
     const persistence = new InMemoryConfigPersistence();
-    const store = ConfigStore.createDefault(persistence);
+    const listenerErrors: unknown[] = [];
+    const store = ConfigStore.createDefault(persistence, (cause) => {
+      listenerErrors.push(cause);
+    });
 
     let committedNotifications = 0;
     const unsubscribe = store.subscribe(() => {
       committedNotifications += 1;
     });
+    const unsubThrowing = store.subscribe(() => {
+      throw new Error('subscriber failure');
+    });
+
+    // Reject malformed non-object draft patches and null tweakOverrides
+    assert.equal(store.updateDraft('invalid-patch' as unknown as Record<string, never>).ok, false);
+    assert.equal(
+      store.updateDraft({ tweakOverrides: null } as unknown as {
+        tweakOverrides: Record<string, 'enabled'>;
+      }).ok,
+      false,
+    );
+    assert.equal(
+      store.updateDraft({ schemaVersion: 2 } as unknown as Record<string, never>).ok,
+      false,
+    );
 
     const draftUpdate = store.updateDraft({ selectedPreset: 'efficiency' });
     assert.equal(draftUpdate.ok, true);
@@ -99,15 +124,38 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
     assert.equal(store.getDraft().selectedPreset, 'stock');
     assert.equal(committedNotifications, 0);
 
-    // Update + Apply commits atomically and notifies subscribers
+    // Update + Apply commits atomically, isolates subscriber throws, and returns cloned persistence state
     assert.equal(store.updateDraft({ selectedPreset: 'balanced' }).ok, true);
     const applied = store.applyDraft(registryRes.value, PHASE0_FIXTURE_CAPABILITIES);
     assert.equal(applied.ok, true);
+    if (applied.ok) {
+      assert.equal(applied.value.listenerErrors.length, 1);
+    }
     assert.equal(store.hasPendingDraft(), false);
     assert.equal(store.getCommitted().selectedPreset, 'balanced');
+    const savedCopy = persistence.getLastSaved();
+    assert.equal(savedCopy?.selectedPreset, 'balanced');
+    if (savedCopy !== null) {
+      (savedCopy as { selectedPreset: string }).selectedPreset = 'extreme';
+    }
     assert.equal(persistence.getLastSaved()?.selectedPreset, 'balanced');
     assert.equal(committedNotifications, 1);
+    assert.equal(listenerErrors.length, 1);
 
+    // Without onListenerError hook, applyDraft still commits and reports listenerErrors non-throwingly
+    const noHookStore = ConfigStore.createDefault();
+    noHookStore.subscribe(() => {
+      throw new Error('listener without hook');
+    });
+    assert.equal(noHookStore.updateDraft({ selectedPreset: 'efficiency' }).ok, true);
+    const noHookApply = noHookStore.applyDraft(registryRes.value, PHASE0_FIXTURE_CAPABILITIES);
+    assert.equal(noHookApply.ok, true);
+    if (noHookApply.ok) {
+      assert.equal(noHookApply.value.config.selectedPreset, 'efficiency');
+      assert.equal(noHookApply.value.listenerErrors.length, 1);
+    }
+
+    unsubThrowing();
     unsubscribe();
   });
 });
