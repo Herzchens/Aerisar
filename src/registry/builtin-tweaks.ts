@@ -1,6 +1,6 @@
 import { PERFORMANCE_MODES } from '../config/modes.ts';
-import { createAerisarError } from '../contracts/errors.ts';
-import { err, ok } from '../contracts/result.ts';
+import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
+import { err, ok, type Result } from '../contracts/result.ts';
 import {
   HOST_TOPOLOGY_KINDS,
   PROTECTED_ACTIVITIES,
@@ -10,7 +10,7 @@ import type { TweakDefinition, TweakExecutionContext } from './types.ts';
 
 function noopBaseline(ctx: TweakExecutionContext): ReturnType<TweakDefinition['apply']> {
   if (!ctx.dryRun) {
-    ctx.logger.debug('registry', 'Executed Phase 0 no-op baseline contract');
+    ctx.logger.debug('registry', 'Executed baseline contract');
   }
   return ok(undefined);
 }
@@ -20,9 +20,22 @@ function unavailableHandler(id: string): TweakDefinition['apply'] {
     err(
       createAerisarError(
         'TWEAK_UNAVAILABLE',
-        `Tweak "${id}" is not implemented for execution in Phase 0`,
+        `Tweak "${id}" is not implemented for execution in Phase 1`,
       ),
     );
+}
+
+export interface Phase1TweakHooks {
+  readonly onCoreActivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onCoreDeactivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onBootActivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onBootDeactivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onGpuActivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onGpuDeactivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onPrivacyActivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onPrivacyDeactivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onDiagnosticsActivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
+  readonly onDiagnosticsDeactivate?: (ctx: TweakExecutionContext) => Result<void, AerisarError>;
 }
 
 const KNOWN_SAFE_TOPOLOGIES = HOST_TOPOLOGY_KINDS.filter((t) => t !== 'unknown');
@@ -244,3 +257,71 @@ export const PHASE0_BUILTIN_TWEAKS: readonly TweakDefinition[] = [
     revert: noopBaseline,
   },
 ] as const;
+
+export function createPhase1BuiltinTweaks(
+  hooks: Phase1TweakHooks = {},
+): readonly TweakDefinition[] {
+  return PHASE0_BUILTIN_TWEAKS.map((def) => {
+    if (def.id === 'CORE-000') {
+      return {
+        ...def,
+        structuralFingerprintNote:
+          'Phase 1 topology verification and stock-equivalent bootstrap delegation gate.',
+        apply: (ctx) => {
+          if (ctx.capabilities.topology === 'unknown') {
+            return err(
+              createAerisarError(
+                'UNSUPPORTED_TOPOLOGY',
+                'CORE-000 refused activation on unknown host topology',
+              ),
+            );
+          }
+          return hooks.onCoreActivate !== undefined ? hooks.onCoreActivate(ctx) : ok(undefined);
+        },
+        revert: (ctx) =>
+          hooks.onCoreDeactivate !== undefined ? hooks.onCoreDeactivate(ctx) : ok(undefined),
+      };
+    }
+    if (def.id === 'BOOT-001') {
+      return {
+        ...def,
+        apply: (ctx) =>
+          hooks.onBootActivate !== undefined ? hooks.onBootActivate(ctx) : ok(undefined),
+        revert: (ctx) =>
+          hooks.onBootDeactivate !== undefined ? hooks.onBootDeactivate(ctx) : ok(undefined),
+      };
+    }
+    if (def.id === 'GPU-001') {
+      return {
+        ...def,
+        apply: (ctx) =>
+          hooks.onGpuActivate !== undefined ? hooks.onGpuActivate(ctx) : ok(undefined),
+        revert: (ctx) =>
+          hooks.onGpuDeactivate !== undefined ? hooks.onGpuDeactivate(ctx) : ok(undefined),
+      };
+    }
+    if (def.id === 'PRIV-001') {
+      return {
+        ...def,
+        apply: (ctx) =>
+          hooks.onPrivacyActivate !== undefined ? hooks.onPrivacyActivate(ctx) : ok(undefined),
+        revert: (ctx) =>
+          hooks.onPrivacyDeactivate !== undefined ? hooks.onPrivacyDeactivate(ctx) : ok(undefined),
+      };
+    }
+    if (def.id === 'DIAG-001') {
+      return {
+        ...def,
+        apply: (ctx) =>
+          hooks.onDiagnosticsActivate !== undefined
+            ? hooks.onDiagnosticsActivate(ctx)
+            : ok(undefined),
+        revert: (ctx) =>
+          hooks.onDiagnosticsDeactivate !== undefined
+            ? hooks.onDiagnosticsDeactivate(ctx)
+            : ok(undefined),
+      };
+    }
+    return def;
+  });
+}
