@@ -71,6 +71,37 @@ describe('Main process runtime on isolated fixtures', () => {
     assert.equal(ask(opted, 'https://example.test/'), null);
   });
 
+  it('does not count a second launch that quits as an unrecovered startup', async (t) => {
+    const startedAt = Date.now() - 1000;
+    const crashState = {
+      schemaVersion: 1,
+      recentIncompleteBootTimestampsMs: [],
+      bootInProgressSinceMs: startedAt,
+      safeModeLatched: false,
+      safeModeReason: null,
+      safeModeEnteredAtMs: null,
+      lastHealthyBootAtMs: null,
+      consecutiveHealthySafeBoots: 0,
+    };
+    for (const primaryInstance of [false, true]) {
+      const run = await bootFixture(t, {
+        stock: true,
+        crashState,
+        primaryInstance,
+        onLoadEntry: (electron) => void electron.app.requestSingleInstanceLock?.(),
+      });
+      const after = JSON.parse(
+        await fs.readFile(path.join(run.stateDir, 'crash-state.json'), 'utf8'),
+      ) as typeof crashState;
+      if (primaryInstance) {
+        assert.notEqual(after.bootInProgressSinceMs, startedAt);
+        assert.deepEqual(after.recentIncompleteBootTimestampsMs, [startedAt]);
+      } else {
+        assert.deepEqual(after, crashState);
+      }
+    }
+  });
+
   it('offers an explicit way out of latched crash-loop Safe Mode', async (t) => {
     const now = Date.now();
     const run = await bootFixture(t, {

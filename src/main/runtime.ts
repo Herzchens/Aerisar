@@ -116,6 +116,18 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
     safeModeReasons.push(attempt.value.reason ?? 'Crash loop detected');
   }
 
+  // Stock asks for the single-instance lock while it loads and quits when it is refused.
+  const requestLock = app.requestSingleInstanceLock;
+  if (requestLock !== undefined) {
+    app.requestSingleInstanceLock = function (this: unknown, additionalData) {
+      const primary = requestLock.call(this, additionalData);
+      if (!primary) {
+        crashGuard.discardBootAttemptSync();
+      }
+      return primary;
+    };
+  }
+
   const loaded = loadConfigStoreFromFile({ filePath: path.join(stateDir, 'config.json') });
   const store = loaded.ok ? loaded.value.store : ConfigStore.createDefault();
   if (!loaded.ok) {

@@ -12,6 +12,9 @@ export interface FakeOptions {
   readonly failRemove?: string;
   readonly whenReady?: () => Promise<unknown>;
   readonly order?: string[];
+  readonly gpuStatus?: () => Record<string, string>;
+  /** What the single-instance lock answers; a second launch gets false. */
+  readonly primaryInstance?: boolean;
 }
 
 export async function asar(file: string, files: Record<string, string>): Promise<void> {
@@ -77,6 +80,7 @@ export function fakeElectron(appData: string, options: FakeOptions = {}) {
       throw new Error(`injected ${point}`);
     }
   };
+  const lock = () => options.primaryInstance ?? true;
   class FakeWindow {
     readonly webContents = {
       id: 7,
@@ -121,6 +125,8 @@ export function fakeElectron(appData: string, options: FakeOptions = {}) {
         drop(appListeners, name, listener);
       },
       relaunch: () => undefined,
+      requestSingleInstanceLock: lock,
+      ...(options.gpuStatus === undefined ? {} : { getGPUFeatureStatus: options.gpuStatus }),
       quit: () => log.push('quit'),
     },
     BrowserWindow: FakeWindow,
@@ -142,6 +148,7 @@ export function fakeElectron(appData: string, options: FakeOptions = {}) {
   };
   const untouched = () =>
     electron.Menu.buildFromTemplate === originalBuild &&
+    electron.app.requestSingleInstanceLock === lock &&
     webRequest.onBeforeRequest === originalWebRequest;
   return { electron, handlers, windows, log, preloads, appListeners, untouched };
 }
@@ -155,7 +162,7 @@ export async function bootFixture(
     crashState?: object;
     preReady?: boolean;
     brokenMenu?: boolean;
-    onLoadEntry?: () => void;
+    onLoadEntry?: (electron: ElectronApi) => void;
   } & FakeOptions,
 ) {
   const root = await workspace(t);
@@ -206,7 +213,7 @@ export async function bootFixture(
     electronVersion: '44.9.3',
     loadEntry: (entry) => {
       loaded.push(path.basename(entry));
-      options.onLoadEntry?.();
+      options.onLoadEntry?.(fake.electron);
     },
     setMainModuleFilename: () => undefined,
   });

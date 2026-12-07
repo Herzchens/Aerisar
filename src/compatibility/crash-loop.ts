@@ -125,6 +125,7 @@ export class CrashLoopGuard {
   readonly #stabilityResetMs: number;
   readonly #forbidLiveDiscord: boolean;
   readonly #now: () => number;
+  #attempt: { readonly previous: CrashLoopState; readonly startedAtMs: number } | null = null;
 
   constructor(options: CrashLoopPolicyOptions) {
     this.#stateDir = options.stateDir;
@@ -459,6 +460,7 @@ export class CrashLoopGuard {
       if (!saved.ok) {
         return saved;
       }
+      this.#attempt = { previous: prev, startedAtMs: nowMs };
       return ok({
         safeModeActive: true,
         triggeredThisBoot: false,
@@ -490,6 +492,7 @@ export class CrashLoopGuard {
     if (!saved.ok) {
       return saved;
     }
+    this.#attempt = { previous: prev, startedAtMs: nowMs };
 
     return ok({
       safeModeActive: hitThreshold,
@@ -499,6 +502,26 @@ export class CrashLoopGuard {
       incompleteCountInWindow: crashedCount,
       state: nextState,
     });
+  }
+
+  /**
+   * Withdraws this process's boot attempt: a second launch that hands over to the running
+   * instance is not a startup. A state another process has written since is left alone.
+   */
+  discardBootAttemptSync(): Result<void, AerisarError> {
+    const attempt = this.#attempt;
+    if (attempt === null) {
+      return ok(undefined);
+    }
+    const loaded = this.loadStateSync();
+    if (!loaded.ok) {
+      return loaded;
+    }
+    if (loaded.value.bootInProgressSinceMs !== attempt.startedAtMs) {
+      return ok(undefined);
+    }
+    this.#attempt = null;
+    return this.saveStateSync(attempt.previous);
   }
 
   markStartupCompletedSync(nowMs = this.#now()): Result<CrashLoopState, AerisarError> {

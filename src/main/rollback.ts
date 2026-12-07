@@ -6,6 +6,7 @@ export function trackElectron(real: ElectronApi): { electron: ElectronApi; dispo
   const undo: (() => void)[] = [];
   let disposed = false;
   const build = real.Menu.buildFromTemplate;
+  const lock = real.app.requestSingleInstanceLock;
   // Electron's exports are lazy getters and some throw before `ready`: never enumerate them.
   const electron: ElectronApi = {
     get BrowserWindow() {
@@ -25,6 +26,12 @@ export function trackElectron(real: ElectronApi): { electron: ElectronApi; dispo
       setName: (name) => real.app.setName(name),
       relaunch: () => real.app.relaunch(),
       quit: () => real.app.quit(),
+      get requestSingleInstanceLock() {
+        return real.app.requestSingleInstanceLock;
+      },
+      set requestSingleInstanceLock(replacement) {
+        real.app.requestSingleInstanceLock = replacement;
+      },
       ...(real.app.getAppMetrics === undefined
         ? {}
         : { getAppMetrics: () => real.app.getAppMetrics?.() ?? [] }),
@@ -67,6 +74,10 @@ export function trackElectron(real: ElectronApi): { electron: ElectronApi; dispo
       const failures: unknown[] = [];
       for (const step of [
         () => Object.assign(real.Menu, { buildFromTemplate: build }),
+        () =>
+          lock === undefined
+            ? undefined
+            : Object.assign(real.app, { requestSingleInstanceLock: lock }),
         ...undo.toReversed(),
       ]) {
         try {

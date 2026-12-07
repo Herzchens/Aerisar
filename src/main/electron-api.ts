@@ -60,6 +60,7 @@ export interface ElectronApi {
       memory?: { workingSetSize: number; privateBytes?: number };
     }[];
     getGPUFeatureStatus?(): object;
+    requestSingleInstanceLock?: ((additionalData?: unknown) => boolean) | undefined;
     relaunch(): void;
     quit(): void;
   };
