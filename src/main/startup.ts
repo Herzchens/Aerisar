@@ -71,18 +71,35 @@ export function locateHost(options: {
   };
 }
 
-// True when the file or its directory is a symbolic link or junction.
+// True when the path or any ancestor of it is a symbolic link or junction. A redirected profile
+// directory is therefore refused too.
 function isLinked(file: string): boolean {
-  return [file, path.dirname(file)].some((candidate) => {
+  let current = path.resolve(file);
+  for (;;) {
     try {
-      return fs.lstatSync(candidate).isSymbolicLink();
-    } catch (cause: unknown) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
-        return false;
+      if (fs.lstatSync(current).isSymbolicLink()) {
+        return true;
       }
-      throw cause;
+    } catch (cause: unknown) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw cause;
+      }
     }
-  });
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
+// The configuration root holds the channel directory. Aerisar never creates it.
+function hasConfigRoot(settingsFile: string): boolean {
+  return (
+    fs
+      .statSync(path.dirname(path.dirname(settingsFile)), { throwIfNoEntry: false })
+      ?.isDirectory() === true
+  );
 }
 
 // Exclusive creation under an unpredictable name: staging never follows a planted link.
@@ -161,7 +178,12 @@ export function applyStartupMode(options: {
   const wanted = mode === 'quick-start';
   let target = readOwnedTarget(markerFile);
 
-  if (target !== null && (!wanted || target !== file)) {
+  // Ownership is bound to this run's configuration root: a marker naming any other file is
+  // kept, and nothing is written.
+  if (target !== null && target !== file) {
+    return 'restore-failed';
+  }
+  if (target !== null && !wanted) {
     if (!restoreOwned(markerFile, target)) {
       return 'restore-failed';
     }
@@ -171,7 +193,13 @@ export function applyStartupMode(options: {
     return mode === 'skip-updater' ? 'skip-updater-blocked' : 'standard';
   }
 
-  if (!isSettingsTarget(file) || isLinked(file) || isLinked(markerFile)) {
+  if (
+    !path.isAbsolute(options.discordSettingsFile) ||
+    !isSettingsTarget(file) ||
+    isLinked(file) ||
+    isLinked(markerFile) ||
+    !hasConfigRoot(file)
+  ) {
     return 'unsafe-path';
   }
   const settings = readSettings(file);

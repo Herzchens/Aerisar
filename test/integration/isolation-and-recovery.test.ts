@@ -32,6 +32,7 @@ async function externalState(root: string) {
   const appData = path.join(root, 'external');
   const settings = path.join(appData, 'discord', 'settings.json');
   const marker = path.join(appData, 'Aerisar', 'stable', 'quick-start.owned');
+  await fs.mkdir(appData);
   applyStartupMode({ mode: 'quick-start', discordSettingsFile: settings, markerFile: marker });
   return { appData, settings, marker };
 }
@@ -76,6 +77,7 @@ describe('Fixture isolation for the installer', () => {
     const { root, resources } = await installedFixture(t, stable);
     const appData = path.join(root, 'fixture', 'appdata');
     const settings = path.join(appData, 'discord', 'settings.json');
+    await fs.mkdir(appData, { recursive: true });
     applyStartupMode({
       mode: 'quick-start',
       discordSettingsFile: settings,
@@ -90,6 +92,7 @@ describe('Fixture isolation for the installer', () => {
     const { root, resources } = await installedFixture(t, stable);
     const appData = path.join(root, 'fixture', 'appdata');
     const settings = path.join(appData, 'discord', 'settings.json');
+    await fs.mkdir(appData, { recursive: true });
     const marker = path.join(appData, 'Aerisar', 'stable', 'quick-start.owned');
     applyStartupMode({ mode: 'quick-start', discordSettingsFile: settings, markerFile: marker });
     await fs.writeFile(settings, '{broken');
@@ -101,17 +104,24 @@ describe('Fixture isolation for the installer', () => {
 });
 
 describe('Quick Start ownership', () => {
-  it('restores the file it actually wrote, not a recomputed one', async (t) => {
+  it('restores only under the configuration root it was written for', async (t) => {
     const root = await workspace(t);
     const marker = path.join(root, 'owned');
     const first = path.join(root, 'a', 'discord', 'settings.json');
     const second = path.join(root, 'b', 'discord', 'settings.json');
+    await fs.mkdir(path.dirname(first), { recursive: true });
     await fs.mkdir(path.dirname(second), { recursive: true });
     await fs.writeFile(second, JSON.stringify({ [QUICK_START_KEY]: 5000 }));
-    applyStartupMode({ mode: 'quick-start', discordSettingsFile: first, markerFile: marker });
-    applyStartupMode({ mode: 'standard', discordSettingsFile: second, markerFile: marker });
-    assert.deepEqual(await readJson(first), {});
+    const run = (mode: 'standard' | 'quick-start', discordSettingsFile: string) =>
+      applyStartupMode({ mode, discordSettingsFile, markerFile: marker });
+    run('quick-start', first);
+    for (const mode of ['standard', 'quick-start'] as const) {
+      assert.equal(run(mode, second), 'restore-failed');
+    }
+    assert.deepEqual(await readJson(first), { [QUICK_START_KEY]: 5000 });
     assert.deepEqual(await readJson(second), { [QUICK_START_KEY]: 5000 });
+    assert.equal(run('standard', first), 'standard');
+    assert.deepEqual(await readJson(first), {});
   });
 
   it('does not assume the Stable channel for an unidentified host', async (t) => {
@@ -165,6 +175,39 @@ describe('Quick Start path hardening', () => {
     await link(path.dirname(settings));
     applyStartupMode({ mode: 'quick-start', discordSettingsFile: settings, markerFile: marker });
     assert.deepEqual(await fs.readdir(outside), []);
+  });
+});
+
+describe('Quick Start configuration root', () => {
+  it('refuses a link at any ancestor of the settings or marker path', async (t) => {
+    const root = await workspace(t);
+    const real = path.join(root, 'real');
+    await fs.mkdir(path.join(real, 'config'), { recursive: true });
+    await fs.symlink(real, path.join(root, 'linked'), 'junction');
+    const through = path.join(root, 'linked', 'config');
+    for (const [settingsRoot, markerRoot] of [
+      [through, root],
+      [root, through],
+    ] as const) {
+      const outcome = applyStartupMode({
+        mode: 'quick-start',
+        discordSettingsFile: path.join(settingsRoot, 'discord', 'settings.json'),
+        markerFile: path.join(markerRoot, 'state', 'owned'),
+      });
+      assert.equal(outcome, 'unsafe-path');
+    }
+    assert.deepEqual(await fs.readdir(path.join(real, 'config')), []);
+  });
+
+  it('never creates a configuration root that does not exist', async (t) => {
+    const root = await workspace(t);
+    const outcome = applyStartupMode({
+      mode: 'quick-start',
+      discordSettingsFile: path.join(root, 'absent', 'discord', 'settings.json'),
+      markerFile: path.join(root, 'state', 'owned'),
+    });
+    assert.equal(outcome, 'unsafe-path');
+    assert.deepEqual(await fs.readdir(root), []);
   });
 });
 
