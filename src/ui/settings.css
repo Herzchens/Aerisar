@@ -79,6 +79,7 @@ input[type='search'] {
   padding: 6px 12px;
 }
 button.primary {
+  color: #fff;
   background: var(--accent);
 }
 button:disabled {
