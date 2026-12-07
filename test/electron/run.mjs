@@ -9,6 +9,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createPackageFromStreams } from '@electron/asar';
+import { build } from 'esbuild';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -57,7 +58,7 @@ const webScript = `(() => {
   globalThis.fixtureResult = { changed, playing: Object.keys(store.usersPlaying), patched: String(modules[4242]).includes('$aer') };
 })();`;
 
-async function scenario(hostVersion) {
+async function scenario(hostVersion, extraEnv = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aerisar-electron-')));
   const resources = path.join(root, 'app-1.0.9271', 'resources');
   await fs.mkdir(resources, { recursive: true });
@@ -92,7 +93,17 @@ async function scenario(hostVersion) {
   );
   await fs.writeFile(path.join(root, 'web.js'), webScript);
 
-  const env = { ...process.env, AERISAR_FIXTURE_ROOT: root };
+  await build({
+    entryPoints: [path.join(repo, 'src', 'diagnostics', 'memory.ts')],
+    outfile: path.join(root, 'sampler.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    logLevel: 'silent',
+  });
+  await fs.copyFile(path.join(here, 'sampler-checks.cjs'), path.join(root, 'sampler-checks.cjs'));
+
+  const env = { ...process.env, AERISAR_FIXTURE_ROOT: root, ...extraEnv };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.DISCORD_USER_DATA_DIR;
   const run = spawnSync(
@@ -103,7 +114,7 @@ async function scenario(hostVersion) {
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--aerisar-settings',
     ],
-    { env, encoding: 'utf8', timeout: 90_000 },
+    { env, encoding: 'utf8', timeout: 120_000 },
   );
   try {
     const report = JSON.parse(await fs.readFile(path.join(root, 'report.json'), 'utf8'));
@@ -115,7 +126,7 @@ async function scenario(hostVersion) {
   }
 }
 
-const supported = await scenario('1.0.9271');
+const supported = await scenario('1.0.9271', { AERISAR_SAMPLER_CHECKS: '1' });
 process.stdout.write(`${JSON.stringify(supported.report, null, 2)}\n`);
 const { report } = supported;
 assert.deepEqual(report.errors, []);
@@ -129,14 +140,54 @@ assert.deepEqual(report.host.safeModeReasons, []);
 assert.equal(report.host.startup, 'quick-start');
 assert.equal(report.settingsFile.DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS, 5000);
 assert.ok(report.processRoles.includes('renderer'));
-assert.equal(report.samplingStart, 'started');
-assert.ok(report.allocations.retainedBytes > 0);
-assert.equal(report.debuggerDetached, true);
+assert.equal(report.samplingExposed, false);
+
+const { sampler } = report;
+for (const mode of ['retained', 'allocated']) {
+  assert.equal(sampler[mode].started, 'started', mode);
+  assert.equal(sampler[mode].status, 'complete', mode);
+  assert.equal(sampler[mode].detached, true, mode);
+}
+assert.equal(sampler.retained.kind, 'sampled-allocations-still-held');
+assert.ok(sampler.retained.bytes > 0);
+assert.ok(sampler.allocated.bytes > sampler.retained.bytes * 2, 'collected allocations counted');
+for (const [name, reason] of [
+  ['externalDetach', 'debugger-detached'],
+  ['navigation', 'navigation'],
+  ['crash', 'renderer-gone'],
+  // Electron reports the debugger detach before the window's own destroyed event.
+  ['destroy', 'debugger-detached'],
+]) {
+  assert.deepEqual(sampler[name], { reason, state: 'idle', attached: false }, name);
+}
+assert.deepEqual(sampler.foreign, { start: 'unavailable', stillAttached: true });
+for (const [phase, start] of [
+  ['starting', 'failed'],
+  ['stopping', null],
+]) {
+  assert.deepEqual(
+    sampler[`timeout-${phase}`],
+    { start, reason: 'command-timeout', boundedMs: true, attached: false },
+    phase,
+  );
+}
+
+const faulted = await scenario('1.0.9271', { AERISAR_FAULT: 'aerisar:ui' });
+assert.deepEqual(faulted.report.errors, []);
+assert.equal(faulted.report.delegated, true);
+assert.deepEqual(faulted.report.preloadsAtStockReady, []);
+assert.equal(faulted.report.page.result.patched, false);
+assert.ok(!faulted.report.trayLabels.includes('Aerisar'));
+assert.equal(faulted.report.windows, 1);
+assert.deepEqual(faulted.report.settingsFile, {});
+assert.match(faulted.stderr, /disabled for this launch/);
 
 const unsupported = await scenario('9.9.9');
 assert.deepEqual(unsupported.report.errors, []);
 assert.deepEqual(unsupported.report.preloadsAtStockReady, []);
 assert.equal(unsupported.report.page.result.patched, false);
-assert.equal(unsupported.report.samplingStart, 'unavailable');
+assert.equal(unsupported.report.samplingExposed, false);
 assert.deepEqual(unsupported.report.settingsFile, {});
-process.stdout.write('Electron integration: supported and Safe Mode scenarios passed.\n');
+process.stdout.write(
+  'Electron integration: supported, sampler, failure-injection and Safe Mode scenarios passed.\n',
+);

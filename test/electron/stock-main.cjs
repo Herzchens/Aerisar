@@ -54,22 +54,27 @@ app.whenReady().then(async () => {
     ]);
     report.trayLabels = tray.items.map((item) => item.label);
 
-    const settings = await until(
-      () => BrowserWindow.getAllWindows().find((window) => window !== main),
-      'settings window',
-    );
-    await until(() => !settings.webContents.isLoading(), 'settings load');
-    const ui = (code) => settings.webContents.executeJavaScript(code);
-    const snapshot = await ui(`aerisar.call('snapshot')`);
-    report.host = snapshot.host;
-    const sample = await ui(`aerisar.call('sample')`);
-    report.processRoles = sample.latest.processes.map((entry) => entry.role);
-    report.samplingStart = await ui(`aerisar.call('alloc-start')`);
-    await main.webContents.executeJavaScript(
-      `globalThis.kept = Array.from({ length: 20000 }, function retain(_, i) { return { i, pad: [i, i, i, i] }; }); 1`,
-    );
-    report.allocations = await ui(`aerisar.call('alloc-stop')`);
-    report.debuggerDetached = !main.webContents.debugger.isAttached();
+    if (process.env.AERISAR_FAULT) {
+      await wait(1000);
+      report.windows = BrowserWindow.getAllWindows().length;
+    } else {
+      const settings = await until(
+        () => BrowserWindow.getAllWindows().find((window) => window !== main),
+        'settings window',
+      );
+      await until(() => !settings.webContents.isLoading(), 'settings load');
+      const ui = (code) => settings.webContents.executeJavaScript(code);
+      const snapshot = await ui(`aerisar.call('snapshot')`);
+      report.host = snapshot.host;
+      const sample = await ui(`aerisar.call('sample')`);
+      report.processRoles = sample.latest.processes.map((entry) => entry.role);
+      report.samplingExposed = await ui(
+        `aerisar.call('alloc-start').then(() => true, () => false)`,
+      );
+      if (process.env.AERISAR_SAMPLER_CHECKS) {
+        report.sampler = await require(path.join(root, 'sampler-checks.cjs'))(root);
+      }
+    }
     report.settingsFile = JSON.parse(
       fs.readFileSync(path.join(root, 'appdata', 'discord', 'settings.json'), 'utf8'),
     );
