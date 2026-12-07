@@ -1,4 +1,6 @@
-# Phase 0 Architecture Overview
+# Foundation modules
+
+Historical Phase 0 description. The shipped entry point is described in [runtime.md](runtime.md).
 
 Phase 0 establishes Aerisar's foundational contracts, validation boundaries, redaction logging, configuration/policy engine, minimal no-op tweak registry, and isolated ASAR packaging pipeline.
 

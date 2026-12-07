@@ -5,8 +5,9 @@
 Aerisar is an independently developed performance, resource optimization, privacy, and reliability engine for the official Discord Desktop client, inspired by [OpenAsar](https://github.com/GooseMod/OpenAsar).
 
 > [!WARNING]
-> **Phase 1 — Bootstrap, Compatibility, and Diagnostics (Isolated Fixtures)**
-> Aerisar is currently in active Phase 1 development. Offline topology classification, transactional staging/rollback, crash-loop safe mode, disk-backed policy wiring, and read-only diagnostics are validated exclusively in isolated fixtures. **Do not install into a live Discord client without explicit maintainer approval.**
+> **Alpha, not yet run inside Discord.** The runtime has only been exercised by automated tests
+> against stand-in Electron objects and copies of installation archives. Nothing has been released.
+> See [implementation status](docs/status.md) before installing.
 
 ## Design Principles
 
@@ -36,17 +37,19 @@ Individual commands:
 - `pnpm run lint` — run strict static checks with `oxlint`
 - `pnpm run typecheck` — run strict TypeScript 7.0.2 checking (`tsc --noEmit`)
 - `pnpm run verify:hygiene` — validate dependency pinning, action SHA pins, and repository hygiene
-- `pnpm run build` — bundle the CJS Electron/fixture bootstrap entry via `esbuild` into `dist/bundle/`
+- `pnpm run build` — bundle the main, preload and settings UI files into `dist/bundle/`
 - `pnpm run test` — execute unit, integration, fault-injection, and security tests using `node --test`
-- `pnpm run package:fixture` — build and verify the isolated `dist/release/app.asar`, `manifest.json`, and `SHA256SUMS.txt`
+- `pnpm run package:fixture` — build and verify `dist/release/app.asar`, `manifest.json`, and `SHA256SUMS.txt`
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — repository engineering rules
-- [Phase 0 Architecture](docs/architecture/phase-0-foundation.md)
-- [Phase 1 Architecture](docs/architecture/phase-1-bootstrap-and-diagnostics.md)
-- [ADRs](docs/adr/) — toolchain, ASAR packaging boundary, policy resolution, and Phase 1 bootstrap/diagnostics decisions
-- [CREDITS.md](CREDITS.md) and [NOTICE](NOTICE) — attributions and non-affiliation notice
+- [Implementation status](docs/status.md) — implemented, experimental, blocked and deferred
+- [Installation, recovery and troubleshooting](docs/installation.md)
+- [Compatibility and failure behavior](docs/compatibility.md)
+- [Runtime architecture](docs/architecture/runtime.md) and [foundation modules](docs/architecture/phase-0-foundation.md)
+- [Release channels](docs/release-policy.md) and [benchmark methodology](docs/benchmarks.md)
+- [ADRs](docs/adr/)
+- [AGENTS.md](AGENTS.md), [CREDITS.md](CREDITS.md), [NOTICE](NOTICE)
 
 ## License
 
