@@ -1,0 +1,50 @@
+# Local handoff documents, task journals, and private agent notes
+local_document/
+local_*/
+Aerisar.md
+GEMINI.md
+CLAUDE.md
+PROGRESS.md
+AGENTS.local.md
+*.local.md
+
+# Private diagnostics, heap snapshots, and profiles
+Aerisar-Diagnostics/
+diagnostics/
+*.heapsnapshot
+*.heapprofile
+*.cpuprofile
+*.etw
+*.etl
+
+# Dependencies and package manager state
+node_modules/
+.pnpm-store/
+
+# Build, test, and packaging outputs
+dist/
+build/
+out/
+coverage/
+*.tsbuildinfo
+*.asar
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+tmp/
+.tmp/
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
