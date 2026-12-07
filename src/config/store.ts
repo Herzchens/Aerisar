@@ -203,7 +203,8 @@ export class ConfigStore {
       this.#hasDraft = false;
 
       const listenerErrors: AerisarError[] = [];
-      for (const listener of [...this.#listeners]) {
+      const listeners = [...this.#listeners];
+      for (const listener of listeners) {
         try {
           listener(structuredClone(config));
         } catch (cause: unknown) {

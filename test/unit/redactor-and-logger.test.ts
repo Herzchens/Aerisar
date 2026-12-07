@@ -148,7 +148,7 @@ describe('Redactor and RingBufferLogger', () => {
     const wide = Array.from({ length: 32 }, () => Array.from({ length: 32 }, () => 'x'));
     const bounded = redactValue(wide, { maxNodes: 20 });
     assert.match(JSON.stringify(bounded), /budget exhausted/);
-    assert.ok(JSON.stringify(redactValue(wide, { maxOutputChars: 32 })).length <= 34);
+    assert.ok(JSON.stringify(redactValue(wide, { maxOutputChars: 32 })).length <= 32);
     assert.equal(redactString('x'.repeat(9000)), '[REDACTED:OVERSIZE]');
   });
 

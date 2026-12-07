@@ -323,6 +323,7 @@ export class TweakRegistry {
         }
       }
       if (activeDependentId !== undefined) {
+        rollbackFailedIds.push(def.id);
         failed.push({
           id: def.id,
           error: createAerisarError(

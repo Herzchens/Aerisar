@@ -657,7 +657,7 @@ describe('TweakRegistry and Policy Resolution', () => {
       const tweakOverrides: AerisarConfigV1['tweakOverrides'] = Object.fromEntries(
         ids.map((id) => {
           const value = random();
-          return [id, value < 0.25 ? 'enabled' : value < 0.5 ? 'disabled' : 'inherit'];
+          return [id, value < 0.25 ? 'enabled' : value < 0.5 ? 'disabled' : 'inherit'] as const;
         }),
       );
       const config: AerisarConfigV1 = {

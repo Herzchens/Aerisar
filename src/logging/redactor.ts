@@ -199,7 +199,7 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
   const maxKeys = boundedLimit(options.maxKeys, DEFAULT_MAX_KEYS);
   const maxArrayItems = boundedLimit(options.maxArrayItems, DEFAULT_MAX_ARRAY_ITEMS);
   const maxNodes = boundedLimit(options.maxNodes, MAX_TOTAL_NODES);
-  const maxOutputChars = boundedLimit(options.maxOutputChars, MAX_TOTAL_OUTPUT_CHARS);
+  const maxOutputChars = Math.max(4, boundedLimit(options.maxOutputChars, MAX_TOTAL_OUTPUT_CHARS));
   const seen = new WeakSet<object>();
   let visitedNodes = 0;
   let inputChars = 0;
@@ -338,5 +338,5 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
   const sanitized = visit(value, 0);
   return JSON.stringify(sanitized).length <= maxOutputChars
     ? sanitized
-    : BUDGET_MARKER.slice(0, maxOutputChars);
+    : BUDGET_MARKER.slice(0, maxOutputChars - 2);
 }
