@@ -30,3 +30,4 @@ export * from './settings/controller.ts';
 export * from './packaging/release-gate.ts';
 export * from './bootstrap/delegation.ts';
 export * from './bootstrap/update-persistence.ts';
+export * from './settings/local-bridge.ts';
