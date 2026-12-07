@@ -419,14 +419,23 @@ describe('Main process runtime on isolated fixtures', () => {
     const resources = path.join(root, 'resources');
     await asar(path.join(resources, 'app.asar'), aerisarFiles);
     await asar(path.join(resources, 'aerisar-stock.asar'), stockFiles);
-    const appData = path.join(root, 'appdata');
+    // The directory each platform resolves to under the environment set below.
+    const appData =
+      process.platform === 'darwin'
+        ? path.join(root, 'Library', 'Application Support')
+        : path.join(root, 'appdata');
     const settings = path.join(appData, 'discord', 'settings.json');
     applyStartupMode({
       mode: 'quick-start',
       discordSettingsFile: settings,
       markerFile: path.join(appData, 'Aerisar', 'stable', 'quick-start.owned'),
     });
-    const env: NodeJS.ProcessEnv = { ...process.env, APPDATA: appData };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      APPDATA: appData,
+      XDG_CONFIG_HOME: appData,
+      HOME: root,
+    };
     delete env['DISCORD_USER_DATA_DIR'];
     execFileSync(process.execPath, ['scripts/aerisar.mjs', 'uninstall', '--resources', resources], {
       env,
