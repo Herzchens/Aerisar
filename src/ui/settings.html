@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aerisar</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <nav id="nav" aria-label="AERISAR"><h1>AERISAR</h1></nav>
+    <main>
+      <p id="message" role="status" aria-live="polite"></p>
+      <div id="page"></div>
+      <footer>
+        <span id="pending"></span>
+        <button id="cancel" type="button">Cancel</button>
+        <button id="apply" type="button" class="primary">Apply</button>
+      </footer>
+    </main>
+    <script src="settings.js"></script>
+  </body>
+</html>

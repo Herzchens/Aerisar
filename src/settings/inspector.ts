@@ -24,6 +24,7 @@ export interface InspectorRow {
   readonly rollback: string;
   readonly expectedEffect: string;
   readonly canRequestEnable: boolean;
+  readonly memoryFirst: boolean;
 }
 
 export interface InspectorGroup {
@@ -63,6 +64,7 @@ export function buildInspector(
         conflicts: [...def.conflictsWith],
         rollback: def.rollbackNote,
         expectedEffect: def.expectedEffect,
+        memoryFirst: def.memoryFirstEligible,
         canRequestEnable:
           def.implemented !== false &&
           (def.maturity === 'verified-stable' || def.maturity === 'experimental') &&

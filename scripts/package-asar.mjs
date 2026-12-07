@@ -2,7 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildAsarFixture, verifyAsarFixture } from '../src/packaging/asar-packager.ts';
+import {
+  buildAsarFixture,
+  RUNTIME_ASSET_FILES,
+  verifyAsarFixture,
+} from '../src/packaging/asar-packager.ts';
 import { buildBundle } from './build.mjs';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +34,12 @@ function readNormalizedUtf8Buffer(raw) {
 
 const bundleInfo = await buildBundle();
 const pkg = JSON.parse(await fs.readFile(path.join(rootDir, 'package.json'), 'utf8'));
-const bundleCode = readNormalizedUtf8Buffer(await fs.readFile(bundleInfo.outFile, 'utf8'));
+const built = async (name) =>
+  readNormalizedUtf8Buffer(await fs.readFile(path.join(bundleInfo.outDir, name), 'utf8'));
+const bundleCode = await built('index.js');
+const runtimeAssets = Object.fromEntries(
+  await Promise.all(RUNTIME_ASSET_FILES.map(async (name) => [name, await built(name)])),
+);
 const licenseText = readNormalizedUtf8Buffer(
   await fs.readFile(path.join(rootDir, 'LICENSE'), 'utf8'),
 );
@@ -45,9 +54,10 @@ const outputDir = path.join(rootDir, 'dist', 'release');
 const buildResult = await buildAsarFixture({
   outputDir,
   version: pkg.version,
-  channel: 'dev',
+  channel: process.env.AERISAR_CHANNEL ?? 'dev',
   commitSha: resolveCommitSha(),
   bundleCode,
+  runtimeAssets,
   licenseText,
   noticeText,
   creditsText,

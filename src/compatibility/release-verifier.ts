@@ -6,6 +6,8 @@ import { computeSha256Hex, verifySha256SumsInDirectory } from '../packaging/chec
 import { validateReleaseManifest, type ReleaseManifest } from '../packaging/manifest.ts';
 import { extractAsarEntryBytes, readAsarIndex } from './asar-reader.ts';
 
+import { RUNTIME_ASSET_FILES } from '../packaging/asar-packager.ts';
+
 const REQUIRED_ASAR_ENTRIES: readonly string[] = [
   'CREDITS.md',
   'LICENSE',
@@ -117,7 +119,11 @@ export async function verifyReleaseDirectory(
     return indexRes;
   }
 
-  for (const required of REQUIRED_ASAR_ENTRIES) {
+  const hasRuntimeAssets = RUNTIME_ASSET_FILES.some((name) => indexRes.value.byPath.has(name));
+  const requiredEntries = hasRuntimeAssets
+    ? [...REQUIRED_ASAR_ENTRIES, ...RUNTIME_ASSET_FILES]
+    : REQUIRED_ASAR_ENTRIES;
+  for (const required of requiredEntries) {
     if (!indexRes.value.byPath.has(required)) {
       return err(
         createAerisarError(
@@ -127,7 +133,7 @@ export async function verifyReleaseDirectory(
       );
     }
   }
-  if (indexRes.value.entries.length !== REQUIRED_ASAR_ENTRIES.length) {
+  if (indexRes.value.entries.length !== requiredEntries.length) {
     return err(
       createAerisarError('PACKAGING_FAILED', 'app.asar contains unexpected extra archive entries'),
     );

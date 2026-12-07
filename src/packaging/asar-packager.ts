@@ -24,13 +24,29 @@ import {
   type ReleaseManifest,
 } from './manifest.ts';
 
-export const ALLOWED_ASAR_ARCHIVE_FILES: ReadonlySet<string> = new Set([
+/** Preload and local UI files of the runtime. An archive carries all of them or none. */
+export const RUNTIME_ASSET_FILES = [
+  'preload.js',
+  'settings.css',
+  'settings.html',
+  'settings.js',
+  'ui-preload.js',
+] as const;
+
+export type RuntimeAssets = Readonly<Record<(typeof RUNTIME_ASSET_FILES)[number], Uint8Array>>;
+
+const BASE_ARCHIVE_FILES = [
   'CREDITS.md',
   'LICENSE',
   'NOTICE',
   'aerisar-manifest.json',
   'index.js',
   'package.json',
+] as const;
+
+export const ALLOWED_ASAR_ARCHIVE_FILES: ReadonlySet<string> = new Set([
+  ...BASE_ARCHIVE_FILES,
+  ...RUNTIME_ASSET_FILES,
 ]);
 
 const FORBIDDEN_PATH_TOKENS = [
@@ -58,6 +74,7 @@ export interface BuildAsarFixtureOptions {
   readonly channel: ReleaseChannel;
   readonly commitSha: string;
   readonly bundleCode: Uint8Array;
+  readonly runtimeAssets?: RuntimeAssets;
   readonly licenseText: Uint8Array;
   readonly noticeText: Uint8Array;
   readonly creditsText: Uint8Array;
@@ -552,6 +569,13 @@ export async function buildAsarFixture(
     },
   ];
 
+  const assets = options.runtimeAssets;
+  if (assets !== undefined) {
+    entries.push(
+      ...RUNTIME_ASSET_FILES.map((name) => ({ archivePath: name, content: assets[name] })),
+    );
+  }
+
   return buildAsarFixtureFromEntries(options.outputDir, entries, {
     version: options.version,
     channel: options.channel,
@@ -713,7 +737,10 @@ export async function verifyAsarFixture(
     entrySet.add(check.value);
   }
 
-  for (const requiredEntry of ALLOWED_ASAR_ARCHIVE_FILES) {
+  const required = RUNTIME_ASSET_FILES.some((name) => entrySet.has(name))
+    ? ALLOWED_ASAR_ARCHIVE_FILES
+    : BASE_ARCHIVE_FILES;
+  for (const requiredEntry of required) {
     if (!entrySet.has(requiredEntry)) {
       return err(
         createAerisarError(

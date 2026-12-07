@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import {
-  createPackageFromStreams,
-  extractFile,
-  uncache,
-  type AsarFileStream,
-} from '@electron/asar';
-import esbuild from 'esbuild';
+import { createPackageFromStreams, type AsarFileStream } from '@electron/asar';
 import {
   BACKUPS_FILE_NAME,
   installOrUpdateAerisar,
@@ -118,12 +110,6 @@ async function createAerisarRelease(
     throw new Error(res.error.message);
   }
   return res.value.asarSha256;
-}
-
-function readNormalizedUtf8(filePath: string): Promise<Buffer> {
-  return fs
-    .readFile(filePath, 'utf8')
-    .then((raw) => Buffer.from(raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'), 'utf8'));
 }
 
 describe('Integration: Transactional install/rollback/uninstall, host updates, and Phase 1 bootstrap', () => {

@@ -262,6 +262,22 @@ export function createPhase1BuiltinTweaks(
   hooks: Phase1TweakHooks = {},
 ): readonly TweakDefinition[] {
   return PHASE0_BUILTIN_TWEAKS.map((def) => {
+    if (def.id === 'OPT-001') {
+      const { implemented: _unimplemented, ...shipped } = def;
+      return {
+        ...shipped,
+        description:
+          'Copies each outer NowPlayingStore map once per presence batch instead of once per activity. Not yet verified in a live client.',
+        structuralFingerprintNote:
+          'Matched by source structure only; any mismatch or CSP refusal keeps the original factory.',
+        restartRequired: true,
+        rollbackNote: 'Disable and restart; the original factory loads.',
+        expectedEffect:
+          'Less allocation during large presence batches (synthetic benchmarks only).',
+        // The effect is boot-time renderer configuration, applied by the main runtime.
+        apply: noopBaseline,
+      };
+    }
     if (def.id === 'CORE-000') {
       return {
         ...def,

@@ -20,6 +20,11 @@ export interface RawFsModule {
   readonly openSync: typeof fs.openSync;
   readonly readSync: typeof fs.readSync;
   readonly closeSync: typeof fs.closeSync;
+  readonly readdirSync: typeof fs.readdirSync;
+  readonly existsSync: typeof fs.existsSync;
+  readonly copyFileSync: typeof fs.copyFileSync;
+  readonly renameSync: typeof fs.renameSync;
+  readonly rmSync: typeof fs.rmSync;
 }
 
 let cachedRawFs: RawFsModule | null = null;

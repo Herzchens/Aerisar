@@ -93,7 +93,13 @@ export class PolicyExecutionCoordinator {
     const beforeActive = new Set(this.#registry.getActiveIds());
     const applyReport = this.#registry.applyTargetIds(
       resolution.enabledIds,
-      { capabilities: this.#capabilities, logger: this.#logger, dryRun: this.#dryRun },
+      {
+        capabilities: this.#capabilities,
+        logger: this.#logger,
+        dryRun: this.#dryRun,
+        // The first synchronization is process startup, when restart-bound tweaks may apply.
+        executionPhase: this.#initializedBootBaseline ? 'runtime' : 'startup',
+      },
       effectiveConfig,
       this.#protectedActivities,
     );
@@ -175,6 +181,8 @@ export class PolicyExecutionCoordinator {
       capabilities: this.#capabilities,
       logger: this.#logger,
       dryRun: this.#dryRun,
+      // Process teardown is a restart boundary, so restart-bound tweaks revert too.
+      executionPhase: 'startup',
     });
   }
 }
