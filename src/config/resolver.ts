@@ -4,7 +4,6 @@ import {
   type ProtectedActivityState,
   type RuntimeCapabilities,
 } from '../contracts/runtime.ts';
-import type { TweakRegistry } from '../registry/registry.ts';
 import type { TweakDefinition, TweakEffectiveState } from '../registry/types.ts';
 import type { PresetSelection } from './modes.ts';
 import type { AerisarConfigV1, TweakOverrideChoice } from './schema.ts';
@@ -86,9 +85,13 @@ interface CandidateDecision {
   readonly activationReason: string;
 }
 
+export interface PolicyTweakSource {
+  readonly list: () => readonly TweakDefinition[];
+}
+
 export function resolvePolicy(
   config: AerisarConfigV1,
-  registry: TweakRegistry,
+  registry: PolicyTweakSource,
   capabilities: RuntimeCapabilities,
   protectedActivities: ProtectedActivityState = DEFAULT_PROTECTED_ACTIVITIES,
 ): PolicyResolutionResult {
@@ -98,6 +101,7 @@ export function resolvePolicy(
       : config.selectedPreset;
 
   const tweaks = registry.list();
+  const defById = new Map<string, TweakDefinition>(tweaks.map((def) => [def.id, def]));
   const symmetricConflicts = new Map<string, Set<string>>();
   for (const def of tweaks) {
     let set = symmetricConflicts.get(def.id);
@@ -243,20 +247,25 @@ export function resolvePolicy(
       }
     }
 
-    // Topological prerequisite pruning over surviving candidates
-    for (const def of tweaks) {
-      if (!working.has(def.id)) {
-        continue;
+    // Fixed-point prerequisite pruning over surviving candidates (independent of registry ordering)
+    let prunedWorking = false;
+    do {
+      prunedWorking = false;
+      for (const def of tweaks) {
+        if (!working.has(def.id)) {
+          continue;
+        }
+        const missingPrereq = def.prerequisites.find((prereqId) => !working.has(prereqId));
+        if (missingPrereq !== undefined) {
+          working.delete(def.id);
+          permanentlyRejected.set(def.id, {
+            state: 'skipped-incompatible',
+            reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+          });
+          prunedWorking = true;
+        }
       }
-      const missingPrereq = def.prerequisites.find((prereqId) => !working.has(prereqId));
-      if (missingPrereq !== undefined) {
-        working.delete(def.id);
-        permanentlyRejected.set(def.id, {
-          state: 'skipped-incompatible',
-          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
-        });
-      }
-    }
+    } while (prunedWorking);
 
     const survivors = new Map(working);
     const tierBlocked = new Map<
@@ -354,14 +363,19 @@ export function resolvePolicy(
 
     // Compute the subset of survivors whose transitive prerequisites all remain in survivors.
     const validSurvivors = new Set<string>();
-    for (const def of tweaks) {
-      if (!survivors.has(def.id)) {
-        continue;
+    let addedValid = false;
+    do {
+      addedValid = false;
+      for (const def of tweaks) {
+        if (!survivors.has(def.id) || validSurvivors.has(def.id)) {
+          continue;
+        }
+        if (def.prerequisites.every((prereqId) => validSurvivors.has(prereqId))) {
+          validSurvivors.add(def.id);
+          addedValid = true;
+        }
       }
-      if (def.prerequisites.every((prereqId) => validSurvivors.has(prereqId))) {
-        validSurvivors.add(def.id);
-      }
-    }
+    } while (addedValid);
 
     if (validSurvivors.size === survivors.size) {
       finalSurvivors = survivors;
@@ -384,7 +398,7 @@ export function resolvePolicy(
         }
       } else if (def.prerequisites.every((prereqId) => validSurvivors.has(prereqId))) {
         const peerIsReady = info.peers.some((peerId) => {
-          const peerDef = tweaks.find((t) => t.id === peerId);
+          const peerDef = defById.get(peerId);
           return (
             peerDef !== undefined &&
             peerDef.prerequisites.every((prereqId) => validSurvivors.has(prereqId))
@@ -396,14 +410,19 @@ export function resolvePolicy(
       }
     }
 
-    for (const def of tweaks) {
-      if (!working.has(def.id) || unconditionallyDead.has(def.id)) {
-        continue;
+    let propagatedDead = false;
+    do {
+      propagatedDead = false;
+      for (const def of tweaks) {
+        if (!working.has(def.id) || unconditionallyDead.has(def.id)) {
+          continue;
+        }
+        if (def.prerequisites.some((prereqId) => unconditionallyDead.has(prereqId))) {
+          unconditionallyDead.add(def.id);
+          propagatedDead = true;
+        }
       }
-      if (def.prerequisites.some((prereqId) => unconditionallyDead.has(prereqId))) {
-        unconditionallyDead.add(def.id);
-      }
-    }
+    } while (propagatedDead);
 
     let rejectedAny = false;
     for (const def of tweaks) {

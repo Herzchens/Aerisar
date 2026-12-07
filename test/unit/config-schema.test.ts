@@ -94,17 +94,11 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
     });
 
     // Reject malformed non-object draft patches and null tweakOverrides
-    assert.equal(store.updateDraft('invalid-patch' as unknown as Record<string, never>).ok, false);
-    assert.equal(
-      store.updateDraft({ tweakOverrides: null } as unknown as {
-        tweakOverrides: Record<string, 'enabled'>;
-      }).ok,
-      false,
-    );
-    assert.equal(
-      store.updateDraft({ schemaVersion: 2 } as unknown as Record<string, never>).ok,
-      false,
-    );
+    const rawUpdateDraft = (raw: unknown): boolean =>
+      (Reflect.apply(store.updateDraft, store, [raw]) as { ok: boolean }).ok;
+    assert.equal(rawUpdateDraft('invalid-patch'), false);
+    assert.equal(rawUpdateDraft({ tweakOverrides: null }), false);
+    assert.equal(rawUpdateDraft({ schemaVersion: 2 }), false);
 
     const draftUpdate = store.updateDraft({ selectedPreset: 'efficiency' });
     assert.equal(draftUpdate.ok, true);

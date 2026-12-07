@@ -426,6 +426,27 @@ describe('TweakRegistry and Policy Resolution', () => {
       assert.equal(recoverRes.enabledIds.includes('REC-B'), false);
     }
 
+    // Order-independent fixed-point evaluation even if a registry adapter lists dependents before prerequisites
+    const childFirst = makeStubTweak({
+      id: 'LATE-CHILD',
+      prerequisites: ['LATE-PARENT'],
+      defaultPresets: ['balanced'],
+    });
+    const parentSecond = makeStubTweak({
+      id: 'LATE-PARENT',
+      defaultPresets: ['balanced'],
+    });
+    const unsortedRegistryView = {
+      list: () => [childFirst, parentSecond],
+    };
+    const unsortedRes = resolvePolicy(
+      { ...DEFAULT_CONFIG_V1, selectedPreset: 'balanced' },
+      unsortedRegistryView,
+      PHASE0_FIXTURE_CAPABILITIES,
+    );
+    assert.equal(unsortedRes.enabledIds.includes('LATE-PARENT'), true);
+    assert.equal(unsortedRes.enabledIds.includes('LATE-CHILD'), true);
+
     // RAM Altman summary must respect platform compatibility and protected activity guards
     const linuxRamAltman = resolvePolicy(
       { ...DEFAULT_CONFIG_V1, ramAltmanUnlocked: true, selectedPreset: 'ram-altman' },
