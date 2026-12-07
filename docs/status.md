@@ -14,9 +14,11 @@ Discord 1.0.9271 (Electron 44.11.5, Windows) with Vencord, at commit `ad21a8f`, 
 - Not tested: tray entry, voice, video, streaming, notifications, plugin behavior, memory or CPU
   comparison, OPT-001.
 
-It exposed three defects, fixed afterwards and checked in isolated Electron but **not yet rerun in
-the client**: a second launch was counted as an unrecovered startup, the exported diagnostics
-report was almost entirely redacted, and GPU compositing was read before Chromium published it.
+It exposed three defects: a second launch was counted as an unrecovered startup, the exported
+diagnostics report was almost entirely redacted, and GPU compositing was read before Chromium
+published it. A rerun at `e68aa6a` in the same client showed all three fixed: the crash-loop state
+was unchanged by a second launch, the report kept process measurements with no redacted keys, GPU
+compositing read "yes", and uninstall was again byte-identical.
 Electron 44 reports no `webgl2` status, so WebGL2 shows as not reported.
 
 ## Checked in isolated Electron 44.9.3 (Windows)
