@@ -200,6 +200,11 @@ describe('Allocation sampling lifecycle', () => {
       DEFAULT_PROTECTED_ACTIVITIES,
       { ...inactive, voice: 'unknown' as const },
       { ...inactive, media: 'active' as const },
+      // A probe that omits an activity has not established anything about it.
+      {} as ProtectedActivityState,
+      Object.fromEntries(
+        Object.entries(inactive).filter(([name]) => name !== 'orionQuests'),
+      ) as unknown as ProtectedActivityState,
     ]) {
       const fake = fakeTarget();
       assert.equal(

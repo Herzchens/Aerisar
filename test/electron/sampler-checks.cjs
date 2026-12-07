@@ -10,7 +10,19 @@ const KEEP = `globalThis.kept = Array.from({ length: 20000 }, function retain(_,
 const busy = (ms) =>
   `setTimeout(() => { const end = Date.now() + ${ms}; while (Date.now() < end) {} }, 0); 1`;
 
-const inactive = () => ({ voice: 'inactive', media: 'inactive' });
+const inactive = () =>
+  Object.fromEntries(
+    [
+      'voice',
+      'stream',
+      'video',
+      'media',
+      'notification',
+      'gatewayHeartbeat',
+      'questUi',
+      'orionQuests',
+    ].map((name) => [name, 'inactive']),
+  );
 const opened = async () => {
   const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
   await window.loadURL('https://discord.com/blank');

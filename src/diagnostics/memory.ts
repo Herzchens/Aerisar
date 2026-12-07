@@ -3,7 +3,7 @@
 // - allocation sites overall (churn indicator): sampled allocations including collected ones;
 // - retaining paths (why an object is alive): not measured here, see `retainers.ts`.
 // No forced GC, no heap snapshot capture, no object contents.
-import type { ProtectedActivityState } from '../contracts/runtime.ts';
+import { PROTECTED_ACTIVITIES, type ProtectedActivityState } from '../contracts/runtime.ts';
 import type { DiagnosticsSnapshot, MetricField } from './collector.ts';
 
 export interface ProcessGrowth {
@@ -248,7 +248,8 @@ export function createAllocationSampler(options: {
 
   const idle = (): boolean => {
     try {
-      return Object.values(options.activities()).every((value) => value === 'inactive');
+      const current = options.activities();
+      return PROTECTED_ACTIVITIES.every((name) => current[name] === 'inactive');
     } catch {
       return false;
     }
