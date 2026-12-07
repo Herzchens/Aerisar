@@ -1,9 +1,23 @@
 # Implementation status
 
 "Tested" means automated tests with stand-in Electron objects, fixtures or file copies.
-**Aerisar has not been run inside a Discord client.**
+One limited run in a real client is recorded below; everything else has not been run in Discord.
 
-The plan for the first client run is in [live-validation.md](live-validation.md).
+## Run in a real client
+
+Discord 1.0.9271 (Electron 44.11.5, Windows) with Vencord, at commit `ad21a8f`, following
+[live-validation.md](live-validation.md):
+
+- Safe Mode start and normal start with the Stock preset: the client started and logged in, the
+  settings window and process sampling worked, OPT-001 stayed disabled.
+- Uninstall: every file under `resources` matched its earlier hash and none was added.
+- Not tested: tray entry, voice, video, streaming, notifications, plugin behavior, memory or CPU
+  comparison, OPT-001.
+
+It exposed three defects, fixed afterwards and checked in isolated Electron but **not yet rerun in
+the client**: a second launch was counted as an unrecovered startup, the exported diagnostics
+report was almost entirely redacted, and GPU compositing was read before Chromium published it.
+Electron 44 reports no `webgl2` status, so WebGL2 shows as not reported.
 
 ## Checked in isolated Electron 44.9.3 (Windows)
 

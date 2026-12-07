@@ -1,6 +1,7 @@
 # Controlled live validation
 
-Status: plan only. No stage has been run. Each run needs the maintainer's explicit authorization
+Status: stages 1, 2 and 7 have been run once, partially for stage 2; results are in
+[status.md](status.md). Each run needs the maintainer's explicit authorization
 naming the target installation and the stages covered.
 
 ## Preconditions
