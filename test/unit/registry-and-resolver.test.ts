@@ -38,11 +38,7 @@ function makeStubTweak(
   };
 }
 
-function applyTargets(
-  registry: TweakRegistry,
-  ids: readonly string[],
-  ctx: TweakExecutionContext,
-) {
+function applyTargets(registry: TweakRegistry, ids: readonly string[], ctx: TweakExecutionContext) {
   const tweakOverrides: AerisarConfigV1['tweakOverrides'] = Object.fromEntries(
     ids.map((id) => [id, 'enabled' as const]),
   );
@@ -638,6 +634,63 @@ describe('TweakRegistry and Policy Resolution', () => {
     assert.equal(rollbackReport.failed[1]?.id, 'PREREQ');
     assert.equal(rollbackReport.failed[1]?.error.code, 'CONFLICT_DETECTED');
     assert.deepEqual(registryRes.value.getActiveIds(), ['PREREQ', 'STUCK-CHILD']);
+  });
+
+  it('preserves policy graph invariants across deterministic generated registries', () => {
+    let seed = 0x13579bdf;
+    const random = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let iteration = 0; iteration < 80; iteration += 1) {
+      const ids = Array.from({ length: 8 }, (_, index) => `TEST-${index}`);
+      const definitions = ids.map((id, index) =>
+        makeStubTweak({
+          id,
+          prerequisites: ids.slice(0, index).filter(() => random() < 0.2),
+          conflictsWith: ids.slice(index + 1).filter(() => random() < 0.2),
+          baselineStockEquivalent: random() < 0.15,
+          protectedByActivities: random() < 0.2 ? ['orionQuests'] : [],
+        }),
+      );
+      const tweakOverrides: AerisarConfigV1['tweakOverrides'] = Object.fromEntries(
+        ids.map((id) => {
+          const value = random();
+          return [id, value < 0.25 ? 'enabled' : value < 0.5 ? 'disabled' : 'inherit'];
+        }),
+      );
+      const config: AerisarConfigV1 = {
+        ...DEFAULT_CONFIG_V1,
+        selectedPreset: 'balanced',
+        safeMode: iteration % 5 === 0,
+        tweakOverrides,
+      };
+      const registry = TweakRegistry.create(definitions);
+      const reversed = TweakRegistry.create(definitions.toReversed());
+      assert.equal(registry.ok, true);
+      assert.equal(reversed.ok, true);
+      if (!registry.ok || !reversed.ok) {
+        continue;
+      }
+      const first = resolvePolicy(config, registry.value, PHASE0_FIXTURE_CAPABILITIES);
+      const second = resolvePolicy(config, reversed.value, PHASE0_FIXTURE_CAPABILITIES);
+      assert.deepEqual(first.enabledIds.toSorted(), second.enabledIds.toSorted());
+      const enabled = new Set(first.enabledIds);
+      for (const def of definitions) {
+        if (!enabled.has(def.id)) {
+          continue;
+        }
+        assert.equal(def.prerequisites.every((id) => enabled.has(id)), true);
+        assert.equal(def.conflictsWith.some((id) => enabled.has(id)), false);
+        if (config.safeMode) {
+          assert.equal(def.baselineStockEquivalent, true);
+        }
+        if (!def.baselineStockEquivalent) {
+          assert.equal(def.protectedByActivities.includes('orionQuests'), false);
+        }
+      }
+    }
   });
 
   it('supports category, maturity, and query search filters on built-in registry', () => {

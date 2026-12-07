@@ -1,11 +1,8 @@
 import { resolvePolicy } from '../config/resolver.ts';
 import { DEFAULT_CONFIG_V1, type AerisarConfigV1 } from '../config/schema.ts';
-import {
-  DEFAULT_PROTECTED_ACTIVITIES,
-  type ProtectedActivityState,
-} from '../contracts/runtime.ts';
 import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
 import { err, ok, tryCatch, type Result } from '../contracts/result.ts';
+import { DEFAULT_PROTECTED_ACTIVITIES, type ProtectedActivityState } from '../contracts/runtime.ts';
 import { PHASE0_BUILTIN_TWEAKS } from './builtin-tweaks.ts';
 import type {
   TweakApplicationReport,

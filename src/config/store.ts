@@ -1,6 +1,6 @@
 import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
 import { isPlainObject } from '../contracts/ipc.ts';
-import { err, ok, type Result } from '../contracts/result.ts';
+import { err, ok, tryCatch, type Result } from '../contracts/result.ts';
 import {
   DEFAULT_PROTECTED_ACTIVITIES,
   type ProtectedActivityState,
@@ -47,6 +47,7 @@ export class ConfigStore {
   #committed: AerisarConfigV1;
   #draft: AerisarConfigV1;
   #hasDraft = false;
+  #applying = false;
   readonly #persistence: ConfigPersistenceAdapter | undefined;
   readonly #onListenerError: ((cause: unknown) => void) | undefined;
   readonly #listeners = new Set<ConfigListener>();
@@ -106,6 +107,9 @@ export class ConfigStore {
   }
 
   updateDraft(patch: ConfigDraftPatch): Result<AerisarConfigV1, AerisarError> {
+    if (this.#applying) {
+      return err(createAerisarError('INVALID_INPUT', 'Cannot update draft during Apply'));
+    }
     if (!isPlainObject(patch)) {
       return err(
         createAerisarError('SCHEMA_VALIDATION_FAILED', 'Config draft patch must be a plain object'),
@@ -156,56 +160,81 @@ export class ConfigStore {
     capabilities: RuntimeCapabilities,
     protectedActivities: ProtectedActivityState = DEFAULT_PROTECTED_ACTIVITIES,
   ): Result<AppliedConfigResult, AerisarError> {
-    const validated = validateAndParseConfig(this.#draft);
-    if (!validated.ok) {
-      return validated;
+    if (this.#applying) {
+      return err(createAerisarError('INVALID_INPUT', 'Reentrant Apply is not allowed'));
     }
-
-    if (this.#persistence !== undefined) {
-      const saved = this.#persistence.save(validated.value);
-      if (!saved.ok) {
-        return err(
-          createAerisarError('IO_FAILED', 'Failed to persist configuration changes', {
-            cause: saved.error.message,
-          }),
-        );
+    this.#applying = true;
+    try {
+      const validated = validateAndParseConfig(this.#draft);
+      if (!validated.ok) {
+        return validated;
       }
-    }
 
-    this.#committed = structuredClone(validated.value);
-    this.#draft = structuredClone(validated.value);
-    this.#hasDraft = false;
+      const config = structuredClone(validated.value);
+      const resolved = tryCatch(
+        () => resolvePolicy(config, registry, capabilities, protectedActivities),
+        (cause) => createAerisarError('INVALID_INPUT', 'Failed to resolve configuration', { cause }),
+      );
+      if (!resolved.ok) {
+        return resolved;
+      }
 
-    const resolution = resolvePolicy(this.#committed, registry, capabilities, protectedActivities);
-
-    const listenerErrors: AerisarError[] = [];
-    for (const listener of this.#listeners) {
-      try {
-        listener(this.getCommitted());
-      } catch (cause: unknown) {
-        listenerErrors.push(
-          createAerisarError('INVALID_INPUT', 'Config subscriber threw during notification', {
-            cause,
-          }),
+      if (this.#persistence !== undefined) {
+        const persistence = this.#persistence;
+        const saved = tryCatch(
+          () => persistence.save(structuredClone(config)),
+          (cause) => createAerisarError('IO_FAILED', 'Configuration persistence threw', { cause }),
         );
-        if (this.#onListenerError !== undefined) {
-          try {
-            this.#onListenerError(cause);
-          } catch (callbackCause: unknown) {
-            listenerErrors.push(
-              createAerisarError('INVALID_INPUT', 'Config listener error callback threw', {
-                cause: callbackCause,
-              }),
-            );
+        if (!saved.ok) {
+          return saved;
+        }
+        if (!saved.value.ok) {
+          return err(
+            createAerisarError('IO_FAILED', 'Failed to persist configuration changes', {
+              cause: saved.value.error.message,
+            }),
+          );
+        }
+      }
+
+      this.#committed = structuredClone(config);
+      this.#draft = structuredClone(config);
+      this.#hasDraft = false;
+
+      const listenerErrors: AerisarError[] = [];
+      for (const listener of [...this.#listeners]) {
+        try {
+          listener(structuredClone(config));
+        } catch (cause: unknown) {
+          listenerErrors.push(
+            createAerisarError('INVALID_INPUT', 'Config subscriber threw during notification', {
+              cause,
+            }),
+          );
+          if (this.#onListenerError !== undefined) {
+            try {
+              this.#onListenerError(cause);
+            } catch (callbackCause: unknown) {
+              listenerErrors.push(
+                createAerisarError('INVALID_INPUT', 'Config listener error callback threw', {
+                  cause: callbackCause,
+                }),
+              );
+            }
           }
         }
       }
-    }
 
-    return ok({ config: this.getCommitted(), resolution, listenerErrors });
+      return ok({ config, resolution: resolved.value, listenerErrors });
+    } finally {
+      this.#applying = false;
+    }
   }
 
   cancelDraft(): AerisarConfigV1 {
+    if (this.#applying) {
+      throw new Error('Cannot cancel draft during Apply');
+    }
     this.#draft = structuredClone(this.#committed);
     this.#hasDraft = false;
     return this.getDraft();

@@ -45,9 +45,14 @@ export class RingBufferLogger {
   #head = 0;
   #count = 0;
   #seq = 0;
+  #notifying = false;
+  #callbackFailureCount = 0;
 
   constructor(options: RingBufferLoggerOptions = {}) {
-    const requested = options.capacity ?? DEFAULT_CAPACITY;
+    const requested =
+      options.capacity !== undefined && Number.isFinite(options.capacity)
+        ? options.capacity
+        : DEFAULT_CAPACITY;
     this.#capacity = Math.max(MIN_CAPACITY, Math.min(MAX_CAPACITY, Math.trunc(requested)));
     this.#minLevel = options.minLevel ?? 'info';
     this.#now = options.now ?? (() => new Date());
@@ -61,6 +66,10 @@ export class RingBufferLogger {
 
   get size(): number {
     return this.#count;
+  }
+
+  get callbackFailureCount(): number {
+    return this.#callbackFailureCount;
   }
 
   get minLevel(): LogLevel {
@@ -116,11 +125,18 @@ export class RingBufferLogger {
       this.#head = (this.#head + 1) % this.#capacity;
     }
 
-    if (this.#onEntry !== undefined) {
-      this.#onEntry(entryBase);
+    if (this.#onEntry !== undefined && !this.#notifying) {
+      this.#notifying = true;
+      try {
+        this.#onEntry(structuredClone(entryBase));
+      } catch {
+        this.#callbackFailureCount += 1;
+      } finally {
+        this.#notifying = false;
+      }
     }
 
-    return entryBase;
+    return structuredClone(entryBase);
   }
 
   debug(
@@ -161,7 +177,7 @@ export class RingBufferLogger {
       const idx = (this.#head + i) % this.#capacity;
       const item = this.#buffer[idx];
       if (item !== undefined) {
-        out.push(item);
+        out.push(structuredClone(item));
       }
     }
     return out;

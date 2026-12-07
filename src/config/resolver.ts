@@ -197,7 +197,10 @@ export function resolvePolicy(
 
     const blockingActivity = findBlockingProtectedActivity(def, protectedActivities);
     if (blockingActivity !== undefined && !def.baselineStockEquivalent) {
-      rejectGate('protected', `Deferred: protected activity "${blockingActivity}" is active or unknown`);
+      rejectGate(
+        'protected',
+        `Deferred: protected activity "${blockingActivity}" is active or unknown`,
+      );
       continue;
     }
 

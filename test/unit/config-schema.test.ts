@@ -72,6 +72,33 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
     assert.equal(fallback.validationError?.code, 'CONFIG_MIGRATION_FAILED');
   });
 
+  it('rejects reentrant Apply and keeps returned configuration and resolution consistent', () => {
+    const registry = TweakRegistry.create();
+    assert.equal(registry.ok, true);
+    if (!registry.ok) {
+      return;
+    }
+    const store = ConfigStore.createDefault();
+    const observed: string[] = [];
+    store.subscribe(() => {
+      assert.equal(store.updateDraft({ selectedPreset: 'extreme' }).ok, false);
+      assert.equal(store.applyDraft(registry.value, PHASE0_FIXTURE_CAPABILITIES).ok, false);
+    });
+    store.subscribe((config) => {
+      observed.push(config.selectedPreset);
+    });
+    assert.equal(store.updateDraft({ selectedPreset: 'balanced' }).ok, true);
+    const result = store.applyDraft(registry.value, PHASE0_FIXTURE_CAPABILITIES);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.value.config.selectedPreset, 'balanced');
+      assert.equal(result.value.resolution.effectivePreset, 'balanced');
+      assert.deepEqual(result.value.listenerErrors, []);
+    }
+    assert.deepEqual(observed, ['balanced']);
+    assert.equal(store.getCommitted().selectedPreset, 'balanced');
+  });
+
   it('enforces draft/preview/apply/cancel lifecycle without premature patch application', () => {
     const registryRes = TweakRegistry.create();
     assert.equal(registryRes.ok, true);
