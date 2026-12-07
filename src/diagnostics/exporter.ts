@@ -30,6 +30,26 @@ export interface SanitizedDiagnosticsReport {
 const TOKEN_OR_HOME_CHECK_RE =
   /\bmfa\.[A-Za-z0-9_-]{20,}\b|\b[MNO][A-Za-z\d]{22,40}\.[A-Za-z\d_-]{6,8}\.[A-Za-z\d_-]{27,}\b|[A-Za-z]:\\\\?[Uu]sers\\\\?[^\\'"\s]+|\/(?:home|Users)\/[^/'"\s]+/;
 
+// Field names of this report's own schema. The redactor drops every other key.
+const SCHEMA_KEYS: ReadonlySet<string> = new Set(
+  `appGetAppMetrics arrayBuffersBytes available blinkAllocatedBytes budgetExceededCount budgetMs
+  capabilities capturedAt cdpMemory chromiumMemoryInfra collectionDurationMs conflictCount
+  context cpu decisionStates desktopCoreStatus detailedTracingEnabled displayPresetLabel effectiveState
+  electronRangeSupported electronVersion enabled enabledIds estimatedBufferBytes externalBuffersBytes
+  gpuHardwareAccelerated gpuMemoryBytes heapAvailableBytes heapPhysicalBytes heapSizeLimitBytes
+  heapTotalBytes heapUsedBytes hostVersion hostVersionSupported id isCurrentProcess isCustomDerived
+  lastDurationMs level mallocedMemoryBytes maxDurationMs medianDurationMs memory missingStartupKeys
+  monotonicMs notes p95DurationMs percentCpuUsage pid ppid presentStartupKeys privateCommitBytes
+  processGeneration processGetBlinkMemoryInfo processGetHeapStatistics processGetProcessMemoryInfo
+  processMemoryUsage processResourceUsage reasons ringCapacity ringCount role rssBytes runtimeRole
+  safeModeActive sampleCount scope seq sharedBytes systemCpuUs timestamp totalDurationMs unit
+  userCpuUs utilityKind value vencordDetected verdict webgl2Available workingSetBytes`.split(/\s+/),
+);
+
+function sanitize(value: unknown, maxArrayItems = 32): SanitizedLogValue {
+  return redactValue(value, { maxDepth: 6, maxArrayItems, allowedKeys: SCHEMA_KEYS });
+}
+
 export function exportSanitizedDiagnosticsReport(
   options: ExportDiagnosticsOptions,
 ): SanitizedDiagnosticsReport {
@@ -78,18 +98,17 @@ export function exportSanitizedDiagnosticsReport(
     generatedAt: now().toISOString(),
     zeroTelemetry: true,
     localOnlyExport: true,
-    capabilities: redactValue(options.collector.getCapabilities(), {
-      maxDepth: 6,
-      maxArrayItems: 32,
-    }),
-    overhead: redactValue(options.collector.getOverheadReport(), {
-      maxDepth: 6,
-      maxArrayItems: 32,
-    }),
-    compatibilitySummary: redactValue(compatSummaryRaw, { maxDepth: 6, maxArrayItems: 32 }),
-    policySummary: redactValue(policySummaryRaw, { maxDepth: 6, maxArrayItems: 64 }),
-    snapshots: redactValue(boundedSnapshots, { maxDepth: 8, maxArrayItems: maxSnapshots }),
-    recentLogs: redactValue(boundedLogs, { maxDepth: 6, maxArrayItems: maxLogs }),
+    capabilities: sanitize(options.collector.getCapabilities()),
+    overhead: sanitize(options.collector.getOverheadReport()),
+    compatibilitySummary: sanitize(compatSummaryRaw),
+    policySummary: sanitize(policySummaryRaw, 64),
+    // Each process gets its own redaction budget; one budget cannot hold a whole snapshot.
+    snapshots: boundedSnapshots.map(({ processes, ...header }) => ({
+      header: sanitize(header),
+      processes: processes.slice(0, 64).map((entry) => sanitize(entry)),
+      omittedProcesses: Math.max(0, processes.length - 64),
+    })),
+    recentLogs: boundedLogs.map((entry) => sanitize(entry)),
   };
 }
 

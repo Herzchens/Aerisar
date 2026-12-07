@@ -192,3 +192,29 @@ describe('Diagnostics Engine: probes, role attribution, ring buffer, overhead, a
     assert.equal(collector.getOverheadReport().estimatedBufferBytes, 0);
   });
 });
+
+describe('Diagnostics export content', () => {
+  it('keeps the measurements and structural labels of a many-process snapshot', async () => {
+    const collector = new DiagnosticsCollector({
+      bindings: {
+        process: { pid: 1 },
+        app: {
+          getAppMetrics: () =>
+            Array.from({ length: 12 }, (_, index) => ({
+              pid: 100 + index,
+              type: 'Tab',
+              creationTime: 1,
+              memory: { workingSetSize: 7000 + index, privateBytes: 10 },
+            })),
+        },
+      },
+    });
+    await collector.collectSnapshot();
+    const report = exportSanitizedDiagnosticsReport({ collector });
+    const text = JSON.stringify(report);
+    assert.doesNotMatch(text, /REDACTED_KEY|budget exhausted|MaxDepth/);
+    assert.match(text, new RegExp(String(7011 * 1024)));
+    assert.match(text, /appGetAppMetrics/);
+    assert.match(text, /medianDurationMs/);
+  });
+});
