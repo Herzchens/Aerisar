@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PERFORMANCE_MODES } from '../../src/config/modes.ts';
 import { resolvePolicy } from '../../src/config/resolver.ts';
-import { DEFAULT_CONFIG_V1 } from '../../src/config/schema.ts';
+import { DEFAULT_CONFIG_V1, type AerisarConfigV1 } from '../../src/config/schema.ts';
 import { createAerisarError } from '../../src/contracts/errors.ts';
 import { err, ok } from '../../src/contracts/result.ts';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../../src/contracts/runtime.ts';
 import { RingBufferLogger } from '../../src/logging/logger.ts';
 import { TweakRegistry } from '../../src/registry/registry.ts';
-import type { TweakDefinition } from '../../src/registry/types.ts';
+import type { TweakDefinition, TweakExecutionContext } from '../../src/registry/types.ts';
 
 function makeStubTweak(
   overrides: Partial<TweakDefinition> & { readonly id: string },
@@ -38,7 +38,80 @@ function makeStubTweak(
   };
 }
 
+function applyTargets(
+  registry: TweakRegistry,
+  ids: readonly string[],
+  ctx: TweakExecutionContext,
+) {
+  const tweakOverrides: AerisarConfigV1['tweakOverrides'] = Object.fromEntries(
+    ids.map((id) => [id, 'enabled' as const]),
+  );
+  return registry.applyTargetIds(ids, ctx, { ...DEFAULT_CONFIG_V1, tweakOverrides });
+}
+
 describe('TweakRegistry and Policy Resolution', () => {
+  it('does not execute or retain simulated changes and revalidates policy at execution', () => {
+    const calls: string[] = [];
+    const result = TweakRegistry.create([
+      makeStubTweak({
+        id: 'GUARDED',
+        protectedByActivities: ['orionQuests'],
+        apply: () => {
+          calls.push('apply');
+          return ok(undefined);
+        },
+        revert: () => {
+          calls.push('revert');
+          return ok(undefined);
+        },
+      }),
+    ]);
+    assert.equal(result.ok, true);
+    if (!result.ok) {
+      return;
+    }
+    const registry = result.value;
+    const config: AerisarConfigV1 = {
+      ...DEFAULT_CONFIG_V1,
+      tweakOverrides: { GUARDED: 'enabled' },
+    };
+    const context = { capabilities: PHASE0_FIXTURE_CAPABILITIES, logger: new RingBufferLogger() };
+    const inactive = { ...DEFAULT_PROTECTED_ACTIVITIES, orionQuests: 'inactive' as const };
+    const blocked = registry.applyTargetIds(['GUARDED'], { ...context, dryRun: false }, config);
+    assert.deepEqual(blocked.appliedIds, []);
+    assert.equal(blocked.failed.length, 1);
+    const simulated = registry.applyTargetIds(
+      ['GUARDED'],
+      { ...context, dryRun: true },
+      config,
+      inactive,
+    );
+    assert.deepEqual(simulated.plannedApplyIds, ['GUARDED']);
+    assert.deepEqual(simulated.appliedIds, []);
+    assert.deepEqual(registry.getActiveIds(), []);
+    assert.deepEqual(calls, []);
+    const applied = registry.applyTargetIds(
+      ['GUARDED'],
+      { ...context, dryRun: false },
+      config,
+      inactive,
+    );
+    assert.deepEqual(applied.appliedIds, ['GUARDED']);
+    assert.deepEqual(calls, ['apply']);
+    const previewRollback = registry.rollbackAll({ ...context, dryRun: true });
+    assert.deepEqual(previewRollback.plannedRevertIds, ['GUARDED']);
+    assert.deepEqual(registry.getActiveIds(), ['GUARDED']);
+    assert.deepEqual(calls, ['apply']);
+    const safeMode = registry.applyTargetIds(
+      ['GUARDED'],
+      { ...context, dryRun: false },
+      { ...config, safeMode: true },
+      inactive,
+    );
+    assert.deepEqual(safeMode.revertedIds, ['GUARDED']);
+    assert.deepEqual(calls, ['apply', 'revert']);
+  });
+
   it('rejects duplicate IDs, missing prerequisites, missing conflicts, and prerequisite cycles', () => {
     const dup = TweakRegistry.create([makeStubTweak({ id: 'T-1' }), makeStubTweak({ id: 'T-1' })]);
     assert.equal(dup.ok, false);
@@ -116,11 +189,11 @@ describe('TweakRegistry and Policy Resolution', () => {
     }
 
     const logger = new RingBufferLogger();
-    const report = registryRes.value.applyTargetIds(['CHILD', 'PARENT', 'BROKEN', 'RETURN-ERR'], {
-      capabilities: PHASE0_FIXTURE_CAPABILITIES,
-      logger,
-      dryRun: true,
-    });
+    const report = applyTargets(
+      registryRes.value,
+      ['CHILD', 'PARENT', 'BROKEN', 'RETURN-ERR'],
+      { capabilities: PHASE0_FIXTURE_CAPABILITIES, logger, dryRun: false },
+    );
 
     assert.deepEqual(report.appliedIds, ['PARENT', 'CHILD']);
     assert.equal(report.failed.length, 2);
@@ -129,7 +202,7 @@ describe('TweakRegistry and Policy Resolution', () => {
     const rollback = registryRes.value.rollbackAll({
       capabilities: PHASE0_FIXTURE_CAPABILITIES,
       logger,
-      dryRun: true,
+      dryRun: false,
     });
     assert.deepEqual(rollback.revertedIds, ['CHILD', 'PARENT']);
     assert.deepEqual(order.slice(2), ['revert:CHILD', 'revert:PARENT']);
@@ -240,7 +313,7 @@ describe('TweakRegistry and Policy Resolution', () => {
       { ...DEFAULT_CONFIG_V1, selectedPreset: 'balanced' },
       customRegistryRes.value,
       PHASE0_FIXTURE_CAPABILITIES,
-      { ...DEFAULT_PROTECTED_ACTIVITIES, voice: true },
+      { ...DEFAULT_PROTECTED_ACTIVITIES, voice: 'active' },
     );
     const bgDecision = voiceActiveRes.decisions.find((d) => d.id === 'BG-WORK');
     assert.equal(bgDecision?.enabled, false);
@@ -460,7 +533,7 @@ describe('TweakRegistry and Policy Resolution', () => {
       { ...DEFAULT_CONFIG_V1, ramAltmanUnlocked: true, selectedPreset: 'ram-altman' },
       regRes.value,
       PHASE0_FIXTURE_CAPABILITIES,
-      { ...DEFAULT_PROTECTED_ACTIVITIES, voice: true },
+      { ...DEFAULT_PROTECTED_ACTIVITIES, voice: 'active' },
     );
     assert.deepEqual(voiceRamAltman.ramAltman.eligibleVerifiedTweaks, []);
     assert.equal(voiceRamAltman.ramAltman.blockedMemoryTweaks.includes('MEM-WIN-ONLY'), true);
@@ -493,26 +566,26 @@ describe('TweakRegistry and Policy Resolution', () => {
     const ctx = {
       capabilities: PHASE0_FIXTURE_CAPABILITIES,
       logger,
-      dryRun: true,
+      dryRun: false,
     };
 
     // Child cannot apply when parent is missing from targetIds or fails during apply
-    const missingParentReport = registryRes.value.applyTargetIds(['REQ-CHILD'], ctx);
+    const missingParentReport = applyTargets(registryRes.value, ['REQ-CHILD'], ctx);
     assert.deepEqual(missingParentReport.appliedIds, []);
     assert.equal(missingParentReport.failed[0]?.error.code, 'CONFLICT_DETECTED');
 
-    const failedParentReport = registryRes.value.applyTargetIds(['REQ-BASE', 'REQ-CHILD'], ctx);
+    const failedParentReport = applyTargets(registryRes.value, ['REQ-BASE', 'REQ-CHILD'], ctx);
     assert.deepEqual(failedParentReport.appliedIds, []);
     assert.equal(failedParentReport.failed.length, 2);
 
     // Direct conflicting targets reject both rather than applying both
-    const conflictingTargetsReport = registryRes.value.applyTargetIds(['PAIR-A', 'PAIR-B'], ctx);
+    const conflictingTargetsReport = applyTargets(registryRes.value, ['PAIR-A', 'PAIR-B'], ctx);
     assert.deepEqual(conflictingTargetsReport.appliedIds, []);
     assert.equal(conflictingTargetsReport.failed.length, 2);
 
     // Switching from PAIR-A to PAIR-B cleanly reverts PAIR-A first, then activates PAIR-B
-    assert.deepEqual(registryRes.value.applyTargetIds(['PAIR-A'], ctx).appliedIds, ['PAIR-A']);
-    const switchReport = registryRes.value.applyTargetIds(['PAIR-B'], ctx);
+    assert.deepEqual(applyTargets(registryRes.value, ['PAIR-A'], ctx).appliedIds, ['PAIR-A']);
+    const switchReport = applyTargets(registryRes.value, ['PAIR-B'], ctx);
     assert.deepEqual(switchReport.revertedIds, ['PAIR-A']);
     assert.deepEqual(switchReport.appliedIds, ['PAIR-B']);
     assert.deepEqual(registryRes.value.getActiveIds(), ['PAIR-B']);
@@ -524,7 +597,7 @@ describe('TweakRegistry and Policy Resolution', () => {
     ]);
     assert.equal(mixedRegRes.ok, true);
     if (mixedRegRes.ok) {
-      const mixedReport = mixedRegRes.value.applyTargetIds(['RUNNABLE', 'RESEARCH-ONLY'], ctx);
+      const mixedReport = applyTargets(mixedRegRes.value, ['RUNNABLE', 'RESEARCH-ONLY'], ctx);
       assert.deepEqual(mixedReport.appliedIds, ['RUNNABLE']);
       assert.equal(mixedReport.failed.length, 1);
       assert.equal(mixedReport.failed[0]?.id, 'RESEARCH-ONLY');
@@ -550,13 +623,13 @@ describe('TweakRegistry and Policy Resolution', () => {
     const ctx = {
       capabilities: PHASE0_FIXTURE_CAPABILITIES,
       logger: new RingBufferLogger(),
-      dryRun: true,
+      dryRun: false,
     };
 
-    assert.deepEqual(registryRes.value.applyTargetIds(['PREREQ', 'STUCK-CHILD'], ctx).appliedIds, [
-      'PREREQ',
-      'STUCK-CHILD',
-    ]);
+    assert.deepEqual(
+      applyTargets(registryRes.value, ['PREREQ', 'STUCK-CHILD'], ctx).appliedIds,
+      ['PREREQ', 'STUCK-CHILD'],
+    );
 
     const rollbackReport = registryRes.value.rollbackAll(ctx);
     assert.deepEqual(rollbackReport.revertedIds, []);

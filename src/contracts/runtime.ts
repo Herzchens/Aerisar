@@ -118,20 +118,24 @@ export const PROTECTED_ACTIVITIES = [
   'notification',
   'gatewayHeartbeat',
   'questUi',
+  'orionQuests',
 ] as const;
 
 export type ProtectedActivity = (typeof PROTECTED_ACTIVITIES)[number];
 
-export type ProtectedActivityState = Readonly<Record<ProtectedActivity, boolean>>;
+export type ActivityState = 'active' | 'inactive' | 'unknown';
+
+export type ProtectedActivityState = Readonly<Record<ProtectedActivity, ActivityState>>;
 
 export const DEFAULT_PROTECTED_ACTIVITIES: ProtectedActivityState = {
-  voice: false,
-  stream: false,
-  video: false,
-  media: false,
-  notification: false,
-  gatewayHeartbeat: false,
-  questUi: false,
+  voice: 'unknown',
+  stream: 'unknown',
+  video: 'unknown',
+  media: 'unknown',
+  notification: 'unknown',
+  gatewayHeartbeat: 'unknown',
+  questUi: 'unknown',
+  orionQuests: 'unknown',
 };
 
 export interface RuntimeCapabilities {

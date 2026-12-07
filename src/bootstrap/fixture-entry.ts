@@ -62,11 +62,12 @@ export function bootPhase0Fixture(
   const committed = storeInit.store.getCommitted();
   const resolution = resolvePolicy(committed, registry, capabilities, protectedActivities);
 
-  const applyReport = registry.applyTargetIds(resolution.enabledIds, {
-    capabilities,
-    logger,
-    dryRun,
-  });
+  const applyReport = registry.applyTargetIds(
+    resolution.enabledIds,
+    { capabilities, logger, dryRun, executionPhase: 'startup' },
+    committed,
+    protectedActivities,
+  );
 
   logger.info('bootstrap', 'Initialized Phase 0 observe-only Aerisar fixture', {
     topology: capabilities.topology,
@@ -92,6 +93,7 @@ export function bootPhase0Fixture(
         capabilities,
         logger,
         dryRun,
+        executionPhase: 'startup',
       }),
   });
 }

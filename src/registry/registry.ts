@@ -1,3 +1,9 @@
+import { resolvePolicy } from '../config/resolver.ts';
+import { DEFAULT_CONFIG_V1, type AerisarConfigV1 } from '../config/schema.ts';
+import {
+  DEFAULT_PROTECTED_ACTIVITIES,
+  type ProtectedActivityState,
+} from '../contracts/runtime.ts';
 import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
 import { err, ok, tryCatch, type Result } from '../contracts/result.ts';
 import { PHASE0_BUILTIN_TWEAKS } from './builtin-tweaks.ts';
@@ -178,7 +184,20 @@ export class TweakRegistry {
     return [...this.#activeIds];
   }
 
-  applyTargetIds(targetIds: readonly string[], ctx: TweakExecutionContext): TweakApplicationReport {
+  applyTargetIds(
+    targetIds: readonly string[],
+    ctx: TweakExecutionContext,
+    config: AerisarConfigV1,
+    protectedActivities: ProtectedActivityState = DEFAULT_PROTECTED_ACTIVITIES,
+  ): TweakApplicationReport {
+    const policy = resolvePolicy(config, this, ctx.capabilities, protectedActivities);
+    const policyAllowed = new Set(policy.enabledIds);
+    // A dry run is a plan, not an execution. No handler may be called or real state changed.
+    const activeIds = ctx.dryRun ? new Set(this.#activeIds) : this.#activeIds;
+    const plannedApplyIds: string[] = [];
+    const plannedRevertIds: string[] = [];
+    const pendingRestartIds: string[] = [];
+    const rollbackFailedIds: string[] = [];
     const requestedSet = new Set(targetIds);
     const appliedIds: string[] = [];
     const revertedIds: string[] = [];
@@ -214,6 +233,19 @@ export class TweakRegistry {
             'TWEAK_UNAVAILABLE',
             `Tweak "${def.id}" has maturity "${def.maturity}" and cannot be executed`,
             { metadata: { tweakId: def.id, maturity: def.maturity } },
+          ),
+        });
+        continue;
+      }
+      if (!policyAllowed.has(def.id)) {
+        const decision = policy.decisions.find((item) => item.id === def.id);
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            decision?.effectiveState === 'skipped-incompatible'
+              ? 'CONFLICT_DETECTED'
+              : 'TWEAK_UNAVAILABLE',
+            decision?.reason ?? 'Tweak is not eligible under current policy',
           ),
         });
         continue;
@@ -267,7 +299,7 @@ export class TweakRegistry {
     }
 
     // Revert active tweaks that are no longer eligible (reverse topological order: dependents first)
-    const activeSnapshot = this.#ordered.filter((def) => this.#activeIds.has(def.id)).toReversed();
+    const activeSnapshot = this.#ordered.filter((def) => activeIds.has(def.id)).toReversed();
 
     for (const def of activeSnapshot) {
       const missingPrereqInEligible = def.prerequisites.some(
@@ -277,8 +309,13 @@ export class TweakRegistry {
         continue;
       }
 
+      if (def.restartRequired && ctx.executionPhase !== 'startup') {
+        pendingRestartIds.push(def.id);
+        continue;
+      }
+
       let activeDependentId: string | undefined;
-      for (const activeId of this.#activeIds) {
+      for (const activeId of activeIds) {
         if (activeId === def.id) {
           continue;
         }
@@ -300,6 +337,12 @@ export class TweakRegistry {
         continue;
       }
 
+      if (ctx.dryRun) {
+        activeIds.delete(def.id);
+        plannedRevertIds.push(def.id);
+        continue;
+      }
+
       const outcome = tryCatch(
         () => def.revert(ctx),
         (cause) =>
@@ -310,23 +353,30 @@ export class TweakRegistry {
       );
       if (!outcome.ok) {
         failed.push({ id: def.id, error: outcome.error });
+        rollbackFailedIds.push(def.id);
         continue;
       }
       if (!outcome.value.ok) {
         failed.push({ id: def.id, error: outcome.value.error });
+        rollbackFailedIds.push(def.id);
         continue;
       }
-      this.#activeIds.delete(def.id);
+      activeIds.delete(def.id);
       revertedIds.push(def.id);
     }
 
     // Apply eligible targets in topological order while enforcing live active invariants
     for (const def of this.#ordered) {
-      if (!eligibleTargets.has(def.id) || this.#activeIds.has(def.id)) {
+      if (!eligibleTargets.has(def.id) || activeIds.has(def.id)) {
         continue;
       }
 
-      const inactivePrereq = def.prerequisites.find((prereq) => !this.#activeIds.has(prereq));
+      if (def.restartRequired && ctx.executionPhase !== 'startup') {
+        pendingRestartIds.push(def.id);
+        continue;
+      }
+
+      const inactivePrereq = def.prerequisites.find((prereq) => !activeIds.has(prereq));
       if (inactivePrereq !== undefined) {
         failed.push({
           id: def.id,
@@ -343,7 +393,7 @@ export class TweakRegistry {
       let activeConflict: string | undefined;
       if (conflicts !== undefined) {
         for (const candidateConflict of conflicts) {
-          if (this.#activeIds.has(candidateConflict)) {
+          if (activeIds.has(candidateConflict)) {
             activeConflict = candidateConflict;
             break;
           }
@@ -358,6 +408,12 @@ export class TweakRegistry {
             { metadata: { tweakId: def.id, conflictId: activeConflict } },
           ),
         });
+        continue;
+      }
+
+      if (ctx.dryRun) {
+        activeIds.add(def.id);
+        plannedApplyIds.push(def.id);
         continue;
       }
 
@@ -377,14 +433,23 @@ export class TweakRegistry {
         failed.push({ id: def.id, error: outcome.value.error });
         continue;
       }
-      this.#activeIds.add(def.id);
+      activeIds.add(def.id);
       appliedIds.push(def.id);
     }
 
-    return { appliedIds, revertedIds, failed };
+    return {
+      appliedIds,
+      revertedIds,
+      plannedApplyIds,
+      plannedRevertIds,
+      pendingRestartIds,
+      rollbackFailedIds,
+      activeIds: this.getActiveIds(),
+      failed,
+    };
   }
 
   rollbackAll(ctx: TweakExecutionContext): TweakApplicationReport {
-    return this.applyTargetIds([], ctx);
+    return this.applyTargetIds([], ctx, DEFAULT_CONFIG_V1);
   }
 }

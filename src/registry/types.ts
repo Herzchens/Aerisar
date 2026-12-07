@@ -33,6 +33,7 @@ export const EVIDENCE_MATURITIES = [
 export type EvidenceMaturity = (typeof EVIDENCE_MATURITIES)[number];
 
 export const TWEAK_EFFECTIVE_STATES = [
+  'eligible',
   'active',
   'disabled',
   'not-implemented',
@@ -41,6 +42,7 @@ export const TWEAK_EFFECTIVE_STATES = [
   'skipped-incompatible',
   'protected',
   'failed',
+  'rollback-failed',
   'restart-required',
 ] as const;
 
@@ -50,6 +52,7 @@ export interface TweakExecutionContext {
   readonly capabilities: RuntimeCapabilities;
   readonly logger: RingBufferLogger;
   readonly dryRun: boolean;
+  readonly executionPhase?: 'startup' | 'runtime';
 }
 
 export interface TweakDefinition {
@@ -84,6 +87,11 @@ export interface TweakFilterOptions {
 
 export interface TweakApplicationReport {
   readonly appliedIds: readonly string[];
+  readonly plannedApplyIds: readonly string[];
+  readonly plannedRevertIds: readonly string[];
+  readonly pendingRestartIds: readonly string[];
+  readonly rollbackFailedIds: readonly string[];
+  readonly activeIds: readonly string[];
   readonly revertedIds: readonly string[];
   readonly failed: ReadonlyArray<{ readonly id: string; readonly error: AerisarError }>;
 }

@@ -70,7 +70,7 @@ function findBlockingProtectedActivity(
   protectedActivities: ProtectedActivityState,
 ): ProtectedActivity | undefined {
   for (const activity of def.protectedByActivities) {
-    if (protectedActivities[activity]) {
+    if (protectedActivities[activity] !== 'inactive') {
       return activity;
     }
   }
@@ -197,7 +197,7 @@ export function resolvePolicy(
 
     const blockingActivity = findBlockingProtectedActivity(def, protectedActivities);
     if (blockingActivity !== undefined && !def.baselineStockEquivalent) {
-      rejectGate('protected', `Deferred: protected activity "${blockingActivity}" is active`);
+      rejectGate('protected', `Deferred: protected activity "${blockingActivity}" is active or unknown`);
       continue;
     }
 
@@ -523,7 +523,7 @@ export function resolvePolicy(
       requestedChoice: candidate.requestedChoice,
       presetDefaultActive: candidate.presetActive,
       enabled: true,
-      effectiveState: 'active',
+      effectiveState: 'eligible',
       reason: candidate.activationReason,
     });
   }
