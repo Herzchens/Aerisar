@@ -14,6 +14,7 @@ export interface ReleaseEvidence {
 export type ReleaseBlocker =
   | 'fixture-only'
   | 'invalid-commit'
+  | 'artifact'
   | 'verification'
   | 'signature'
   | 'review'
@@ -41,6 +42,9 @@ export function evaluateReleaseReadiness(
   }
   if (!/^[a-f0-9]{40}$/.test(head)) {
     blockers.push('invalid-commit');
+  }
+  if (!manifest.artifacts.some((artifact) => artifact.filename === 'app.asar' && artifact.byteLength > 0 && /^[a-f0-9]{64}$/.test(artifact.sha256))) {
+    blockers.push('artifact');
   }
   const gates: readonly [string | null, ReleaseBlocker][] = [
     [evidence.verifiedHead, 'verification'],

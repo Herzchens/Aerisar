@@ -72,7 +72,7 @@ describe('release readiness', () => {
     supportedPlatforms: ['win32'],
     supportedDiscordHosts: ['1.0.9271'],
     supportedElectronRange: '>=33.0.0',
-    artifacts: [],
+    artifacts: [{ filename: 'app.asar', sha256: 'b'.repeat(64), byteLength: 1 }],
   });
 
   it('rejects development fixtures and stale verification evidence', () => {

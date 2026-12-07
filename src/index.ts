@@ -28,3 +28,5 @@ export * from './governor/activity.ts';
 export * from './diagnostics/process-probe.ts';
 export * from './settings/controller.ts';
 export * from './packaging/release-gate.ts';
+export * from './bootstrap/delegation.ts';
+export * from './bootstrap/update-persistence.ts';
