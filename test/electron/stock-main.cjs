@@ -3,6 +3,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { app, BrowserWindow, Menu, session } = require('electron');
 
 const root = process.env.AERISAR_FIXTURE_ROOT;
@@ -16,6 +17,23 @@ async function until(probe, label) {
     await wait(100);
   }
   throw new Error(`timed out: ${label}`);
+}
+
+// As stock does: a launch refused the single-instance lock quits while still loading.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
+function secondLaunch() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, process.argv.slice(1), { stdio: 'ignore' });
+    const timer = setTimeout(() => reject(new Error('second launch did not quit')), 20_000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 app.on('window-all-closed', () => {});
@@ -71,6 +89,14 @@ app.whenReady().then(async () => {
       report.samplingExposed = await ui(
         `aerisar.call('alloc-start').then(() => true, () => false)`,
       );
+      report.gpu = (await ui(`aerisar.call('snapshot')`)).capabilities.gpuHardwareAccelerated;
+      const crashState = path.join(root, 'appdata', 'Aerisar', 'stable', 'crash-state.json');
+      const before = fs.readFileSync(crashState, 'utf8');
+      await secondLaunch();
+      report.secondLaunchLeftState = fs.readFileSync(crashState, 'utf8') === before;
+      await ui(`aerisar.call('export')`);
+      const exports = path.join(root, 'appdata', 'Aerisar', 'stable', 'diagnostics');
+      report.exported = fs.readFileSync(path.join(exports, fs.readdirSync(exports)[0]), 'utf8');
       if (process.env.AERISAR_SAMPLER_CHECKS) {
         report.sampler = await require(path.join(root, 'sampler-checks.cjs'))(root);
       }

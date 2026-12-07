@@ -127,8 +127,9 @@ async function scenario(hostVersion, extraEnv = {}) {
 }
 
 const supported = await scenario('1.0.9271', { AERISAR_SAMPLER_CHECKS: '1' });
-process.stdout.write(`${JSON.stringify(supported.report, null, 2)}\n`);
 const { report } = supported;
+const { exported, ...printed } = report;
+process.stdout.write(`${JSON.stringify(printed, null, 2)}\n`);
 assert.deepEqual(report.errors, []);
 assert.equal(report.appName, 'discord');
 assert.deepEqual(report.preloadsAtStockReady, ['preload.js']);
@@ -141,6 +142,10 @@ assert.equal(report.host.startup, 'quick-start');
 assert.equal(report.settingsFile.DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS, 5000);
 assert.ok(report.processRoles.includes('renderer'));
 assert.equal(report.samplingExposed, false);
+assert.equal(typeof report.gpu, 'boolean', 'GPU status published');
+assert.equal(report.secondLaunchLeftState, true);
+assert.doesNotMatch(exported, /REDACTED_KEY|budget exhausted/);
+assert.match(exported, /workingSetBytes/);
 
 const { sampler } = report;
 for (const mode of ['retained', 'allocated']) {
