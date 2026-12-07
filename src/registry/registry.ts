@@ -1,0 +1,377 @@
+import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
+import { err, ok, tryCatch, type Result } from '../contracts/result.ts';
+import { PHASE0_BUILTIN_TWEAKS } from './builtin-tweaks.ts';
+import type {
+  TweakApplicationReport,
+  TweakDefinition,
+  TweakExecutionContext,
+  TweakFilterOptions,
+} from './types.ts';
+
+function validateAndSortTweakGraph(
+  definitions: readonly TweakDefinition[],
+): Result<readonly TweakDefinition[], AerisarError> {
+  const byId = new Map<string, TweakDefinition>();
+  for (const def of definitions) {
+    if (byId.has(def.id)) {
+      return err(
+        createAerisarError('REGISTRY_DUPLICATE_ID', `Duplicate tweak ID "${def.id}" in registry`, {
+          metadata: { tweakId: def.id },
+        }),
+      );
+    }
+    byId.set(def.id, def);
+  }
+
+  for (const def of definitions) {
+    for (const prereq of def.prerequisites) {
+      if (prereq === def.id) {
+        return err(
+          createAerisarError('REGISTRY_INVALID_GRAPH', `Tweak "${def.id}" cannot depend on itself`),
+        );
+      }
+      if (!byId.has(prereq)) {
+        return err(
+          createAerisarError(
+            'REGISTRY_INVALID_GRAPH',
+            `Tweak "${def.id}" references missing prerequisite "${prereq}"`,
+            { metadata: { tweakId: def.id, prerequisite: prereq } },
+          ),
+        );
+      }
+    }
+    for (const conflictId of def.conflictsWith) {
+      if (conflictId === def.id) {
+        return err(
+          createAerisarError(
+            'REGISTRY_INVALID_GRAPH',
+            `Tweak "${def.id}" cannot conflict with itself`,
+          ),
+        );
+      }
+      if (!byId.has(conflictId)) {
+        return err(
+          createAerisarError(
+            'REGISTRY_INVALID_GRAPH',
+            `Tweak "${def.id}" references missing conflict "${conflictId}"`,
+            { metadata: { tweakId: def.id, conflictId } },
+          ),
+        );
+      }
+    }
+  }
+
+  // Detect prerequisite cycles using 3-color DFS (0 = unvisited, 1 = visiting, 2 = done)
+  // and build a topological ordering with prerequisites placed before dependents.
+  const state = new Map<string, 0 | 1 | 2>();
+  const sorted: TweakDefinition[] = [];
+
+  function visit(id: string): Result<void, AerisarError> {
+    const current = state.get(id) ?? 0;
+    if (current === 1) {
+      return err(
+        createAerisarError(
+          'REGISTRY_INVALID_GRAPH',
+          `Prerequisite cycle detected involving "${id}"`,
+          { metadata: { tweakId: id } },
+        ),
+      );
+    }
+    if (current === 2) {
+      return ok(undefined);
+    }
+    state.set(id, 1);
+    const def = byId.get(id);
+    if (def !== undefined) {
+      for (const prereq of def.prerequisites) {
+        const res = visit(prereq);
+        if (!res.ok) {
+          return res;
+        }
+      }
+      sorted.push(def);
+    }
+    state.set(id, 2);
+    return ok(undefined);
+  }
+
+  for (const def of definitions) {
+    const res = visit(def.id);
+    if (!res.ok) {
+      return res;
+    }
+  }
+
+  return ok(sorted);
+}
+
+export class TweakRegistry {
+  readonly #byId: ReadonlyMap<string, TweakDefinition>;
+  readonly #ordered: readonly TweakDefinition[];
+  readonly #symmetricConflicts: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly #activeIds = new Set<string>();
+
+  private constructor(definitions: readonly TweakDefinition[]) {
+    const map = new Map<string, TweakDefinition>();
+    const conflicts = new Map<string, Set<string>>();
+    for (const def of definitions) {
+      map.set(def.id, def);
+      let set = conflicts.get(def.id);
+      if (set === undefined) {
+        set = new Set<string>();
+        conflicts.set(def.id, set);
+      }
+      for (const conflictId of def.conflictsWith) {
+        set.add(conflictId);
+        let reverse = conflicts.get(conflictId);
+        if (reverse === undefined) {
+          reverse = new Set<string>();
+          conflicts.set(conflictId, reverse);
+        }
+        reverse.add(def.id);
+      }
+    }
+    this.#byId = map;
+    this.#ordered = [...definitions];
+    this.#symmetricConflicts = conflicts;
+  }
+
+  static create(
+    definitions: readonly TweakDefinition[] = PHASE0_BUILTIN_TWEAKS,
+  ): Result<TweakRegistry, AerisarError> {
+    const graphValidation = validateAndSortTweakGraph(definitions);
+    if (!graphValidation.ok) {
+      return graphValidation;
+    }
+    return ok(new TweakRegistry(graphValidation.value));
+  }
+
+  list(filter: TweakFilterOptions = {}): readonly TweakDefinition[] {
+    const normalizedQuery = filter.query?.trim().toLowerCase() ?? '';
+    return this.#ordered.filter((def) => {
+      if (filter.category !== undefined && def.category !== filter.category) {
+        return false;
+      }
+      if (filter.maturity !== undefined && def.maturity !== filter.maturity) {
+        return false;
+      }
+      if (normalizedQuery.length > 0) {
+        const haystack =
+          `${def.id} ${def.title} ${def.description} ${def.historicalModuleId ?? ''}`.toLowerCase();
+        if (!haystack.includes(normalizedQuery)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  get(id: string): TweakDefinition | undefined {
+    return this.#byId.get(id);
+  }
+
+  isActive(id: string): boolean {
+    return this.#activeIds.has(id);
+  }
+
+  getActiveIds(): readonly string[] {
+    return [...this.#activeIds];
+  }
+
+  applyTargetIds(targetIds: readonly string[], ctx: TweakExecutionContext): TweakApplicationReport {
+    const requestedSet = new Set(targetIds);
+    const appliedIds: string[] = [];
+    const revertedIds: string[] = [];
+    const failed: Array<{ readonly id: string; readonly error: AerisarError }> = [];
+
+    for (const requestedId of requestedSet) {
+      if (!this.#byId.has(requestedId)) {
+        failed.push({
+          id: requestedId,
+          error: createAerisarError(
+            'TWEAK_UNAVAILABLE',
+            `Unknown tweak ID "${requestedId}" passed to applyTargetIds`,
+            { metadata: { tweakId: requestedId } },
+          ),
+        });
+      }
+    }
+
+    // Validate requested target set against maturity, internal conflicts, and prerequisites
+    const eligibleTargets = new Set<string>();
+    for (const def of this.#ordered) {
+      if (!requestedSet.has(def.id)) {
+        continue;
+      }
+      if (def.maturity !== 'verified-stable' && def.maturity !== 'experimental') {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'TWEAK_UNAVAILABLE',
+            `Tweak "${def.id}" has maturity "${def.maturity}" and cannot be executed`,
+            { metadata: { tweakId: def.id, maturity: def.maturity } },
+          ),
+        });
+        continue;
+      }
+
+      const conflicts = this.#symmetricConflicts.get(def.id);
+      let conflictingTarget: string | undefined;
+      if (conflicts !== undefined) {
+        for (const candidateConflict of conflicts) {
+          if (requestedSet.has(candidateConflict)) {
+            conflictingTarget = candidateConflict;
+            break;
+          }
+        }
+      }
+      if (conflictingTarget !== undefined) {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'CONFLICT_DETECTED',
+            `Tweak "${def.id}" conflicts with target tweak "${conflictingTarget}"`,
+            { metadata: { tweakId: def.id, conflictId: conflictingTarget } },
+          ),
+        });
+        continue;
+      }
+
+      const missingTargetPrereq = def.prerequisites.find((prereq) => !eligibleTargets.has(prereq));
+      if (missingTargetPrereq !== undefined) {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'CONFLICT_DETECTED',
+            `Tweak "${def.id}" requires eligible prerequisite "${missingTargetPrereq}"`,
+            { metadata: { tweakId: def.id, prerequisite: missingTargetPrereq } },
+          ),
+        });
+        continue;
+      }
+
+      eligibleTargets.add(def.id);
+    }
+
+    // Revert active tweaks that are no longer eligible (reverse topological order: dependents first)
+    const activeSnapshot = this.#ordered.filter((def) => this.#activeIds.has(def.id)).toReversed();
+
+    for (const def of activeSnapshot) {
+      const missingPrereqInEligible = def.prerequisites.some(
+        (prereq) => !eligibleTargets.has(prereq),
+      );
+      if (eligibleTargets.has(def.id) && !missingPrereqInEligible) {
+        continue;
+      }
+
+      let activeDependentId: string | undefined;
+      for (const activeId of this.#activeIds) {
+        if (activeId === def.id) {
+          continue;
+        }
+        const activeDef = this.#byId.get(activeId);
+        if (activeDef !== undefined && activeDef.prerequisites.includes(def.id)) {
+          activeDependentId = activeId;
+          break;
+        }
+      }
+      if (activeDependentId !== undefined) {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'CONFLICT_DETECTED',
+            `Cannot revert "${def.id}" while dependent "${activeDependentId}" remains active`,
+            { metadata: { tweakId: def.id, dependentId: activeDependentId } },
+          ),
+        });
+        continue;
+      }
+
+      const outcome = tryCatch(
+        () => def.revert(ctx),
+        (cause) =>
+          createAerisarError('TWEAK_EXECUTION_FAILED', `Unhandled throw reverting "${def.id}"`, {
+            cause,
+            metadata: { tweakId: def.id },
+          }),
+      );
+      if (!outcome.ok) {
+        failed.push({ id: def.id, error: outcome.error });
+        continue;
+      }
+      if (!outcome.value.ok) {
+        failed.push({ id: def.id, error: outcome.value.error });
+        continue;
+      }
+      this.#activeIds.delete(def.id);
+      revertedIds.push(def.id);
+    }
+
+    // Apply eligible targets in topological order while enforcing live active invariants
+    for (const def of this.#ordered) {
+      if (!eligibleTargets.has(def.id) || this.#activeIds.has(def.id)) {
+        continue;
+      }
+
+      const inactivePrereq = def.prerequisites.find((prereq) => !this.#activeIds.has(prereq));
+      if (inactivePrereq !== undefined) {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'CONFLICT_DETECTED',
+            `Cannot apply "${def.id}" because prerequisite "${inactivePrereq}" is not active`,
+            { metadata: { tweakId: def.id, prerequisite: inactivePrereq } },
+          ),
+        });
+        continue;
+      }
+
+      const conflicts = this.#symmetricConflicts.get(def.id);
+      let activeConflict: string | undefined;
+      if (conflicts !== undefined) {
+        for (const candidateConflict of conflicts) {
+          if (this.#activeIds.has(candidateConflict)) {
+            activeConflict = candidateConflict;
+            break;
+          }
+        }
+      }
+      if (activeConflict !== undefined) {
+        failed.push({
+          id: def.id,
+          error: createAerisarError(
+            'CONFLICT_DETECTED',
+            `Cannot apply "${def.id}" because conflicting tweak "${activeConflict}" is active`,
+            { metadata: { tweakId: def.id, conflictId: activeConflict } },
+          ),
+        });
+        continue;
+      }
+
+      const outcome = tryCatch(
+        () => def.apply(ctx),
+        (cause) =>
+          createAerisarError('TWEAK_EXECUTION_FAILED', `Unhandled throw applying "${def.id}"`, {
+            cause,
+            metadata: { tweakId: def.id },
+          }),
+      );
+      if (!outcome.ok) {
+        failed.push({ id: def.id, error: outcome.error });
+        continue;
+      }
+      if (!outcome.value.ok) {
+        failed.push({ id: def.id, error: outcome.value.error });
+        continue;
+      }
+      this.#activeIds.add(def.id);
+      appliedIds.push(def.id);
+    }
+
+    return { appliedIds, revertedIds, failed };
+  }
+
+  rollbackAll(ctx: TweakExecutionContext): TweakApplicationReport {
+    return this.applyTargetIds([], ctx);
+  }
+}
