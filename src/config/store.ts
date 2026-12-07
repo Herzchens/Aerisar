@@ -173,7 +173,8 @@ export class ConfigStore {
       const config = structuredClone(validated.value);
       const resolved = tryCatch(
         () => resolvePolicy(config, registry, capabilities, protectedActivities),
-        (cause) => createAerisarError('INVALID_INPUT', 'Failed to resolve configuration', { cause }),
+        (cause) =>
+          createAerisarError('INVALID_INPUT', 'Failed to resolve configuration', { cause }),
       );
       if (!resolved.ok) {
         return resolved;

@@ -185,11 +185,11 @@ describe('TweakRegistry and Policy Resolution', () => {
     }
 
     const logger = new RingBufferLogger();
-    const report = applyTargets(
-      registryRes.value,
-      ['CHILD', 'PARENT', 'BROKEN', 'RETURN-ERR'],
-      { capabilities: PHASE0_FIXTURE_CAPABILITIES, logger, dryRun: false },
-    );
+    const report = applyTargets(registryRes.value, ['CHILD', 'PARENT', 'BROKEN', 'RETURN-ERR'], {
+      capabilities: PHASE0_FIXTURE_CAPABILITIES,
+      logger,
+      dryRun: false,
+    });
 
     assert.deepEqual(report.appliedIds, ['PARENT', 'CHILD']);
     assert.equal(report.failed.length, 2);
@@ -622,10 +622,10 @@ describe('TweakRegistry and Policy Resolution', () => {
       dryRun: false,
     };
 
-    assert.deepEqual(
-      applyTargets(registryRes.value, ['PREREQ', 'STUCK-CHILD'], ctx).appliedIds,
-      ['PREREQ', 'STUCK-CHILD'],
-    );
+    assert.deepEqual(applyTargets(registryRes.value, ['PREREQ', 'STUCK-CHILD'], ctx).appliedIds, [
+      'PREREQ',
+      'STUCK-CHILD',
+    ]);
 
     const rollbackReport = registryRes.value.rollbackAll(ctx);
     assert.deepEqual(rollbackReport.revertedIds, []);
@@ -681,8 +681,14 @@ describe('TweakRegistry and Policy Resolution', () => {
         if (!enabled.has(def.id)) {
           continue;
         }
-        assert.equal(def.prerequisites.every((id) => enabled.has(id)), true);
-        assert.equal(def.conflictsWith.some((id) => enabled.has(id)), false);
+        assert.equal(
+          def.prerequisites.every((id) => enabled.has(id)),
+          true,
+        );
+        assert.equal(
+          def.conflictsWith.some((id) => enabled.has(id)),
+          false,
+        );
         if (config.safeMode) {
           assert.equal(def.baselineStockEquivalent, true);
         }

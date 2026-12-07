@@ -233,7 +233,8 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
       return Number.isFinite(current) ? current : String(current);
     }
     if (typeof current === 'bigint') {
-      return current >= BigInt(Number.MIN_SAFE_INTEGER) && current <= BigInt(Number.MAX_SAFE_INTEGER)
+      return current >= BigInt(Number.MIN_SAFE_INTEGER) &&
+        current <= BigInt(Number.MAX_SAFE_INTEGER)
         ? current.toString()
         : '[BigInt omitted]';
     }

@@ -386,7 +386,9 @@ async function publishVerifiedFixture(
     return guard;
   }
   if (guard.value !== outputDir) {
-    return err(createAerisarError('PATH_TRAVERSAL_REJECTED', 'Output directory changed during build'));
+    return err(
+      createAerisarError('PATH_TRAVERSAL_REJECTED', 'Output directory changed during build'),
+    );
   }
 
   let previousEntries: string[] | null = null;
@@ -394,21 +396,29 @@ async function publishVerifiedFixture(
     previousEntries = await fs.readdir(outputDir);
   } catch (cause: unknown) {
     if (!isMissingPath(cause)) {
-      return err(createAerisarError('IO_FAILED', 'Cannot inspect previous fixture output', { cause }));
+      return err(
+        createAerisarError('IO_FAILED', 'Cannot inspect previous fixture output', { cause }),
+      );
     }
   }
 
   if (previousEntries !== null) {
     if (previousEntries.some((name) => !FIXTURE_OUTPUT_FILES.has(name))) {
       return err(
-        createAerisarError('PATH_TRAVERSAL_REJECTED', 'Output contains unrelated files; refusing replacement'),
+        createAerisarError(
+          'PATH_TRAVERSAL_REJECTED',
+          'Output contains unrelated files; refusing replacement',
+        ),
       );
     }
     if (previousEntries.length > 0) {
       const verifiedPrevious = await verifyAsarFixture(outputDir);
       if (!verifiedPrevious.ok) {
         return err(
-          createAerisarError('INTEGRITY_MISMATCH', 'Existing output is not a verified fixture; refusing replacement'),
+          createAerisarError(
+            'INTEGRITY_MISMATCH',
+            'Existing output is not a verified fixture; refusing replacement',
+          ),
         );
       }
     }
@@ -429,10 +439,14 @@ async function publishVerifiedFixture(
     const restored = await tryCatchAsync(
       () => fs.rename(previousDir, outputDir),
       (cause) =>
-        createAerisarError('IO_FAILED', 'Fixture rollback failed; previous output retained in transaction directory', {
-          cause,
-          recoverable: false,
-        }),
+        createAerisarError(
+          'IO_FAILED',
+          'Fixture rollback failed; previous output retained in transaction directory',
+          {
+            cause,
+            recoverable: false,
+          },
+        ),
     );
     if (!restored.ok) {
       return restored;
@@ -462,7 +476,8 @@ export async function buildAsarFixtureFromEntries(
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.mkdir(transactionDir, { mode: 0o700 });
     },
-    (cause) => createAerisarError('IO_FAILED', 'Cannot acquire fixture build transaction', { cause }),
+    (cause) =>
+      createAerisarError('IO_FAILED', 'Cannot acquire fixture build transaction', { cause }),
   );
   if (!acquired.ok) {
     return acquired;
@@ -486,7 +501,8 @@ export async function buildAsarFixtureFromEntries(
         checksumsPath: path.join(target, 'SHA256SUMS.txt'),
       });
     },
-    (cause) => createAerisarError('IO_FAILED', 'Fixture transaction failed', { cause, recoverable: false }),
+    (cause) =>
+      createAerisarError('IO_FAILED', 'Fixture transaction failed', { cause, recoverable: false }),
   );
   const result = transaction.ok ? transaction.value : transaction;
   if (!result.ok && !result.error.recoverable) {
@@ -495,7 +511,12 @@ export async function buildAsarFixtureFromEntries(
 
   const cleaned = await tryCatchAsync(
     () => fs.rm(transactionDir, { recursive: true, force: true }),
-    (cause) => createAerisarError('IO_FAILED', 'Fixture transaction cleanup failed; inspect output before retrying', { cause }),
+    (cause) =>
+      createAerisarError(
+        'IO_FAILED',
+        'Fixture transaction cleanup failed; inspect output before retrying',
+        { cause },
+      ),
   );
   return cleaned.ok ? result : cleaned;
 }
