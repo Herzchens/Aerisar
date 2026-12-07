@@ -1,6 +1,6 @@
 # Controlled live validation
 
-Status: stages 1, 2 and 7 have been run once, partially for stage 2; results are in
+Status: stages 1 and 7 have been run, and parts of stages 2 to 6; results are in
 [status.md](status.md). Each run needs the maintainer's explicit authorization
 naming the target installation and the stages covered.
 

@@ -5,18 +5,22 @@ One limited run in a real client is recorded below; everything else has not been
 
 ## Run in a real client
 
-Discord 1.0.9271 (Electron 44.11.5, Windows) with Vencord, at commit `ad21a8f`, following
+Discord 1.0.9271 (Electron 44.11.5, Windows) with Vencord, at commit `83666e0`, following
 [live-validation.md](live-validation.md):
 
 - Safe Mode start and normal start with the Stock preset: the client started and logged in, the
   settings window and process sampling worked, OPT-001 stayed disabled.
 - Uninstall: every file under `resources` matched its earlier hash and none was added.
-- Not tested: tray entry, voice, video, streaming, notifications, plugin behavior, memory or CPU
-  comparison, OPT-001.
+- Later runs: OPT-001 reported `applied` when enabled; Vencord, QuestUI and OrionQuests stayed
+  enabled; joining and leaving voice worked with the microphone muted; another user's live stream
+  rendered and kept moving for a few minutes with GPU compositing on.
+- Not tested: tray entry (no Discord tray icon was visible on that machine), audio in either
+  direction, camera, outgoing screen share, notifications, what the plugins actually do, memory or
+  CPU against stock, OPT-001 behavior or performance (the account had no meaningful presence load).
 
 It exposed three defects: a second launch was counted as an unrecovered startup, the exported
 diagnostics report was almost entirely redacted, and GPU compositing was read before Chromium
-published it. A rerun at `e68aa6a` in the same client showed all three fixed: the crash-loop state
+published it. A rerun at `9dce838` in the same client showed all three fixed: the crash-loop state
 was unchanged by a second launch, the report kept process measurements with no redacted keys, GPU
 compositing read "yes", and uninstall was again byte-identical.
 Electron 44 reports no `webgl2` status, so WebGL2 shows as not reported.
