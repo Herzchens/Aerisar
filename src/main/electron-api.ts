@@ -1,11 +1,8 @@
 // The subset of Electron's main-process API Aerisar touches, declared so that the runtime
 // can be exercised against fakes without an Electron dependency.
-import type { DebuggerLike } from '../diagnostics/memory.ts';
 
 export interface WebContentsLike {
   readonly id: number;
-  readonly debugger?: DebuggerLike;
-  isDestroyed?(): boolean;
   getURL(): string;
   isCurrentlyAudible?(): boolean;
   on(event: string, listener: (...args: never[]) => void): void;

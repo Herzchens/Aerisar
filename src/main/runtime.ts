@@ -12,7 +12,7 @@ import {
   type SupportedPlatform,
 } from '../contracts/runtime.ts';
 import { DiagnosticsCollector } from '../diagnostics/collector.ts';
-import { createAllocationSampler, summarizeGrowth } from '../diagnostics/memory.ts';
+import { summarizeGrowth } from '../diagnostics/memory.ts';
 import { exportSanitizedDiagnosticsReport } from '../diagnostics/exporter.ts';
 import { ResourceGovernor, type WorkloadState } from '../governor/activity.ts';
 import { RingBufferLogger } from '../logging/logger.ts';
@@ -56,7 +56,6 @@ export interface AerisarRuntime {
   readonly applyStartup: () => void;
   readonly governor: () => { state: WorkloadState; reason: string };
   readonly collectDiagnostics: () => Promise<unknown>;
-  readonly allocations: ReturnType<typeof createAllocationSampler>;
   readonly exportDiagnostics: () => string;
   /** User-initiated only. Takes effect on the next start. */
   readonly clearCrashLoop: () => Promise<boolean>;
@@ -285,10 +284,6 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
     collectDiagnostics: async () => ({
       latest: await diagnostics.collectSnapshot(),
       growthSinceFirstSample: summarizeGrowth(diagnostics.exportSnapshots()),
-    }),
-    allocations: createAllocationSampler({
-      // Attaching a debugger is optional behavior, so Safe Mode turns it off.
-      target: () => (safeMode ? null : (mainWindow?.webContents ?? null)),
     }),
     exportDiagnostics: () => {
       const report = exportSanitizedDiagnosticsReport({

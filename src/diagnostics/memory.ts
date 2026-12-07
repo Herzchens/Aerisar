@@ -1,6 +1,9 @@
-// Allocation and retained-memory diagnostics. Both are read-only and user-initiated: no
-// forced GC, no heap snapshots, no object contents. The sampling heap profiler reports the
-// sampled allocations made since start that are still alive when it stops.
+// Memory observability. Three different measurements, never to be conflated:
+// - allocation sites still holding memory: sampled allocations alive when sampling stops;
+// - allocation sites overall (churn indicator): sampled allocations including collected ones;
+// - retaining paths (why an object is alive): not measured here, see `retainers.ts`.
+// No forced GC, no heap snapshot capture, no object contents.
+import type { ProtectedActivityState } from '../contracts/runtime.ts';
 import type { DiagnosticsSnapshot, MetricField } from './collector.ts';
 
 export interface ProcessGrowth {
@@ -22,6 +25,10 @@ export function summarizeGrowth(snapshots: readonly DiagnosticsSnapshot[]): Proc
   const seen = new Map<string, { at: number; entry: DiagnosticsSnapshot['processes'][number] }[]>();
   for (const snapshot of snapshots) {
     for (const entry of snapshot.processes) {
+      // Without a start time a recycled PID is indistinguishable: never compare it.
+      if (entry.processGeneration.endsWith(':unknown')) {
+        continue;
+      }
       const list = seen.get(entry.processGeneration) ?? [];
       list.push({ at: snapshot.monotonicMs, entry });
       seen.set(entry.processGeneration, list);
@@ -49,65 +56,157 @@ export function summarizeGrowth(snapshots: readonly DiagnosticsSnapshot[]): Proc
   });
 }
 
-export interface DebuggerLike {
+type Listener = (...args: unknown[]) => void;
+
+interface Emitter {
+  on(event: string, listener: Listener): void;
+  removeListener(event: string, listener: Listener): void;
+}
+
+export interface DebuggerLike extends Emitter {
   isAttached(): boolean;
   attach(): void;
   detach(): void;
   sendCommand(method: string, params?: Record<string, unknown>): Promise<unknown>;
 }
 
-export interface SamplingTarget {
+export interface SamplingTarget extends Emitter {
   readonly debugger?: DebuggerLike;
   isDestroyed?(): boolean;
-  isCurrentlyAudible?(): boolean;
 }
+
+export type SamplingMode = 'retained' | 'allocated';
+export type SamplingState = 'idle' | 'starting' | 'sampling' | 'stopping';
+export type SamplingStart = 'started' | 'busy' | 'blocked-activity' | 'unavailable' | 'failed';
+export type AbortReason =
+  | 'activity'
+  | 'debugger-detached'
+  | 'navigation'
+  | 'renderer-gone'
+  | 'window-destroyed'
+  | 'command-timeout'
+  | 'command-failed'
+  | 'deadline'
+  | 'stopped-while-starting'
+  | 'invalid-profile';
 
 export interface AllocationReport {
+  readonly kind: 'sampled-allocations-still-held' | 'all-sampled-allocations';
+  readonly retainingPaths: 'not-measured';
   readonly durationMs: number;
   /** Sampled estimate, not an exact byte count. */
-  readonly retainedBytes: number;
+  readonly sampledBytes: number;
   readonly sites: readonly { readonly site: string; readonly bytes: number }[];
+  readonly omittedSites: number;
+  /** True when the profile exceeded the processing bounds. */
+  readonly truncated: boolean;
+  readonly invalidNodes: number;
 }
 
-export type SamplingStart = 'started' | 'busy' | 'protected' | 'unavailable';
+export type SamplingOutcome =
+  | { readonly status: 'complete'; readonly report: AllocationReport }
+  | { readonly status: 'aborted'; readonly reason: AbortReason };
 
-interface ProfileNode {
-  readonly callFrame?: { functionName?: string; url?: string; lineNumber?: number };
-  readonly selfSize?: number;
-  readonly children?: readonly ProfileNode[];
+export interface SamplingLimits {
+  readonly samplingMs: number;
+  readonly commandMs: number;
+  /** Covers attach to detach, whatever state the session is in. */
+  readonly deadlineMs: number;
+  readonly activityPollMs: number;
 }
 
+const DEFAULT_LIMITS: SamplingLimits = {
+  samplingMs: 120_000,
+  commandMs: 10_000,
+  deadlineMs: 150_000,
+  activityPollMs: 1000,
+};
 const SAMPLING_INTERVAL_BYTES = 32_768;
-const MAX_DURATION_MS = 120_000;
-const MAX_NODES = 100_000;
+const MAX_NODES = 50_000;
+const MAX_SITES = 5000;
 const TOP_SITES = 20;
 
-function summarize(head: ProfileNode, durationMs: number): AllocationReport {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+// Labels come from the page: keep a short, inert subset and drop identifier-like runs.
+function label(value: unknown): string {
+  return typeof value === 'string'
+    ? value
+        .slice(0, 200)
+        .replace(/[^A-Za-z0-9_$. ()[\]-]/g, '_')
+        .replace(/\d{6,}|[A-Za-z0-9_-]{32,}/g, '#')
+        .slice(0, 80)
+    : '';
+}
+
+function siteOf(callFrame: unknown): string {
+  const frame = isRecord(callFrame) ? callFrame : {};
+  const url = typeof frame['url'] === 'string' ? frame['url'] : '';
+  // Keep the script's file name only; full URLs and paths can carry identifiers.
+  const file = label(url.split(/[?#]/)[0]?.split(/[/\\]/).at(-1));
+  const line = frame['lineNumber'];
+  const location =
+    file === ''
+      ? '(native)'
+      : `${file}:${typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 ? line + 1 : 0}`;
+  return `${label(frame['functionName']) || '(anonymous)'} ${location}`;
+}
+
+function summarize(head: unknown, mode: SamplingMode, durationMs: number): AllocationReport | null {
+  if (!isRecord(head) || !Array.isArray(head['children'])) {
+    return null;
+  }
   const sites = new Map<string, number>();
-  const pending: ProfileNode[] = [head];
-  let retainedBytes = 0;
-  for (let visited = 0; visited < MAX_NODES && pending.length > 0; visited += 1) {
-    const node = pending.pop() as ProfileNode;
-    pending.push(...(node.children ?? []));
-    const bytes = node.selfSize ?? 0;
-    if (bytes <= 0) {
+  const pending: unknown[] = [head];
+  let sampledBytes = 0;
+  let invalidNodes = 0;
+  let truncated = false;
+  let accepted = 1;
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (!isRecord(node)) {
+      invalidNodes += 1;
       continue;
     }
-    retainedBytes += bytes;
-    const { functionName, url, lineNumber } = node.callFrame ?? {};
-    // Keep the script's file name only; full URLs can carry identifiers.
-    const file = (url ?? '').split(/[?#]/)[0]?.split('/').at(-1) ?? '';
-    const location = file === '' ? '(native)' : `${file}:${(lineNumber ?? 0) + 1}`;
-    const site = `${functionName === '' ? '(anonymous)' : functionName} ${location}`;
-    sites.set(site, (sites.get(site) ?? 0) + bytes);
+    const children = Array.isArray(node['children']) ? node['children'] : [];
+    for (const child of children) {
+      if (accepted >= MAX_NODES) {
+        truncated = true;
+        break;
+      }
+      pending.push(child);
+      accepted += 1;
+    }
+    const bytes = node['selfSize'];
+    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0) {
+      invalidNodes += 1;
+      continue;
+    }
+    if (bytes === 0) {
+      continue;
+    }
+    sampledBytes += bytes;
+    const site = siteOf(node['callFrame']);
+    if (sites.has(site) || sites.size < MAX_SITES) {
+      sites.set(site, (sites.get(site) ?? 0) + bytes);
+    } else {
+      truncated = true;
+    }
   }
   return {
+    kind: mode === 'retained' ? 'sampled-allocations-still-held' : 'all-sampled-allocations',
+    retainingPaths: 'not-measured',
     durationMs,
-    retainedBytes,
+    sampledBytes,
     sites: [...sites]
       .toSorted((a, b) => b[1] - a[1])
       .slice(0, TOP_SITES)
       .map(([site, bytes]) => ({ site, bytes })),
+    omittedSites: Math.max(0, sites.size - TOP_SITES),
+    truncated,
+    invalidNodes,
   };
 }
 
@@ -117,88 +216,197 @@ function scheduleTimeout(callback: () => void, delayMs: number): () => void {
   return () => clearTimeout(timer);
 }
 
+interface Session {
+  readonly debug: DebuggerLike;
+  readonly mode: SamplingMode;
+  readonly startedAt: number;
+  readonly done: Promise<SamplingOutcome>;
+  readonly resolve: (outcome: SamplingOutcome) => void;
+  readonly cleanups: (() => void)[];
+  /** True only between our successful attach and the loss of that attachment. */
+  owned: boolean;
+  ended: boolean;
+}
+
 export function createAllocationSampler(options: {
   readonly target: () => SamplingTarget | null;
+  /** Every activity must be known to be inactive; unknown blocks sampling. */
+  readonly activities: () => ProtectedActivityState;
+  readonly limits?: SamplingLimits;
   readonly now?: () => number;
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
-}): { start: () => Promise<SamplingStart>; stop: () => Promise<AllocationReport | null> } {
+}): {
+  state: () => SamplingState;
+  start: (mode?: SamplingMode) => Promise<SamplingStart>;
+  stop: () => Promise<SamplingOutcome | null>;
+} {
   const now = options.now ?? Date.now;
   const schedule = options.schedule ?? scheduleTimeout;
-  let session: { debug: DebuggerLike; startedAt: number; cancel: () => void } | null = null;
-  let finished: Promise<AllocationReport | null> | null = null;
-  let starting = false;
+  const limits = options.limits ?? DEFAULT_LIMITS;
+  let state: SamplingState = 'idle';
+  let session: Session | null = null;
 
-  const detach = (debug: DebuggerLike): void => {
+  const idle = (): boolean => {
     try {
-      debug.detach();
+      return Object.values(options.activities()).every((value) => value === 'inactive');
     } catch {
-      // Already detached, for example because the window closed.
+      return false;
     }
   };
 
-  const finish = async (): Promise<AllocationReport | null> => {
-    const active = session;
-    if (active === null) {
-      return null;
+  // The single exit: releases timers and listeners, then the debugger if it is still ours.
+  const end = (current: Session, outcome: SamplingOutcome): void => {
+    if (current.ended) {
+      return;
     }
-    session = null;
-    active.cancel();
-    try {
-      const result = (await active.debug.sendCommand('HeapProfiler.stopSampling')) as {
-        profile?: { head?: ProfileNode };
-      };
-      const head = result.profile?.head;
-      return head === undefined ? null : summarize(head, now() - active.startedAt);
-    } catch {
-      return null;
-    } finally {
-      detach(active.debug);
-    }
-  };
-
-  return {
-    start: async () => {
-      if (session !== null || starting) {
-        return 'busy';
-      }
-      const target = options.target();
-      const debug = target?.debugger;
-      if (target === null || debug === undefined || target.isDestroyed?.() === true) {
-        return 'unavailable';
-      }
-      if (target.isCurrentlyAudible?.() === true) {
-        return 'protected';
-      }
-      // A debugger someone else attached is never taken over.
-      if (debug.isAttached()) {
-        return 'unavailable';
-      }
-      starting = true;
-      finished = null;
+    current.ended = true;
+    for (const cleanup of current.cleanups) {
       try {
-        debug.attach();
-        await debug.sendCommand('HeapProfiler.startSampling', {
-          samplingInterval: SAMPLING_INTERVAL_BYTES,
-        });
+        cleanup();
       } catch {
-        detach(debug);
-        return 'unavailable';
-      } finally {
-        starting = false;
+        // A destroyed window can refuse listener removal.
       }
-      const cancel = schedule(() => {
-        finished = finish();
-      }, MAX_DURATION_MS);
-      session = { debug, startedAt: now(), cancel };
-      return 'started';
-    },
-    stop: async () => {
-      if (session !== null) {
-        return finish();
+    }
+    if (current.owned) {
+      current.owned = false;
+      try {
+        current.debug.detach();
+      } catch {
+        // Already gone with its window.
       }
-      const report = finished;
-      finished = null;
-      return report;
-    },
+    }
+    state = 'idle';
+    current.resolve(outcome);
   };
+  const abort = (current: Session, reason: AbortReason): void => {
+    end(current, { status: 'aborted', reason });
+  };
+
+  const command = async (
+    current: Session,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const cancel = schedule(() => abort(current, 'command-timeout'), limits.commandMs);
+    try {
+      return await Promise.race([current.debug.sendCommand(method, params), current.done]);
+    } finally {
+      cancel();
+    }
+  };
+
+  const watch = (current: Session, target: SamplingTarget): void => {
+    const listen = (emitter: Emitter, event: string, listener: Listener): void => {
+      emitter.on(event, listener);
+      current.cleanups.push(() => emitter.removeListener(event, listener));
+    };
+    listen(current.debug, 'detach', () => {
+      current.owned = false;
+      abort(current, 'debugger-detached');
+    });
+    listen(target, 'did-start-navigation', (details) => {
+      if (isRecord(details) && details['isMainFrame'] === true && !details['isSameDocument']) {
+        abort(current, 'navigation');
+      }
+    });
+    listen(target, 'render-process-gone', () => abort(current, 'renderer-gone'));
+    listen(target, 'destroyed', () => abort(current, 'window-destroyed'));
+    current.cleanups.push(schedule(() => abort(current, 'deadline'), limits.deadlineMs));
+
+    let cancelPoll: (() => void) | undefined;
+    const poll = (): void => {
+      cancelPoll = schedule(() => {
+        if (idle()) {
+          poll();
+        } else {
+          abort(current, 'activity');
+        }
+      }, limits.activityPollMs);
+    };
+    poll();
+    current.cleanups.push(() => cancelPoll?.());
+  };
+
+  const finish = async (current: Session): Promise<void> => {
+    try {
+      const result = await command(current, 'HeapProfiler.stopSampling');
+      const profile = isRecord(result) ? result['profile'] : null;
+      const report = summarize(
+        isRecord(profile) ? profile['head'] : null,
+        current.mode,
+        now() - current.startedAt,
+      );
+      if (report === null) {
+        abort(current, 'invalid-profile');
+      } else {
+        end(current, { status: 'complete', report });
+      }
+    } catch {
+      abort(current, 'command-failed');
+    }
+  };
+
+  const stop = (): Promise<SamplingOutcome | null> => {
+    const current = session;
+    if (current === null) {
+      return Promise.resolve(null);
+    }
+    if (state === 'starting') {
+      abort(current, 'stopped-while-starting');
+    } else if (state === 'sampling') {
+      state = 'stopping';
+      void finish(current);
+    }
+    // Repeated calls, including after completion, observe the same outcome.
+    return current.done;
+  };
+
+  const start = async (mode: SamplingMode = 'retained'): Promise<SamplingStart> => {
+    if (state !== 'idle') {
+      return 'busy';
+    }
+    const target = options.target();
+    const debug = target?.debugger;
+    // A debugger someone else attached is never taken over.
+    if (target === null || debug === undefined || target.isDestroyed?.() || debug.isAttached()) {
+      return 'unavailable';
+    }
+    if (!idle()) {
+      return 'blocked-activity';
+    }
+    const { promise, resolve } = Promise.withResolvers<SamplingOutcome>();
+    const current: Session = {
+      debug,
+      mode,
+      startedAt: now(),
+      done: promise,
+      resolve,
+      cleanups: [],
+      owned: false,
+      ended: false,
+    };
+    session = current;
+    state = 'starting';
+    try {
+      debug.attach();
+      current.owned = true;
+      watch(current, target);
+      const collected = mode === 'allocated';
+      await command(current, 'HeapProfiler.startSampling', {
+        samplingInterval: SAMPLING_INTERVAL_BYTES,
+        includeObjectsCollectedByMajorGC: collected,
+        includeObjectsCollectedByMinorGC: collected,
+      });
+    } catch {
+      abort(current, 'command-failed');
+    }
+    if (current.ended) {
+      return 'failed';
+    }
+    state = 'sampling';
+    current.cleanups.push(schedule(() => void stop(), limits.samplingMs));
+    return 'started';
+  };
+
+  return { state: () => state, start, stop };
 }

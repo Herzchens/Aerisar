@@ -18,7 +18,6 @@ const PAGES = [
 let current = 'Overview';
 let data = null;
 let sample = null;
-let allocations = null;
 let query = '';
 let queue = Promise.resolve();
 
@@ -259,20 +258,8 @@ const views = {
     button('Sample processes', takeSample),
     processTable(),
     note(
-      'Allocation sampling attaches a debugger to the Discord window, records which code allocated memory that is still held, and stops after 2 minutes at most. No object contents are read.',
+      'Allocation sampling is unavailable here: Aerisar cannot establish that voice, streaming and other protected activities are inactive.',
     ),
-    button('Start allocation sampling', () => {
-      queue = queue.then(async () => say(`Sampling: ${await bridge.call('alloc-start')}`));
-    }),
-    button('Stop and show retained allocations', () => {
-      queue = queue.then(async () => {
-        allocations = await bridge.call('alloc-stop');
-        render();
-      });
-    }),
-    allocations
-      ? el('pre', { className: 'card', textContent: JSON.stringify(allocations, null, 2) })
-      : note('No allocation report.'),
     ...inspector((row) => row.category === 'memory-cache'),
   ],
   Graphics: () => [
