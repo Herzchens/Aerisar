@@ -26,3 +26,5 @@ export * from './optimizer/fingerprint.ts';
 export * from './optimizer/record-batch.ts';
 export * from './governor/activity.ts';
 export * from './diagnostics/process-probe.ts';
+export * from './settings/controller.ts';
+export * from './packaging/release-gate.ts';

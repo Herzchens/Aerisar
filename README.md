@@ -5,8 +5,8 @@
 Aerisar is an independently developed performance, resource optimization, privacy, and reliability engine for the official Discord Desktop client, inspired by [OpenAsar](https://github.com/GooseMod/OpenAsar).
 
 > [!WARNING]
-> **Phase 0 Engineering Foundation**
-> Aerisar is currently in Phase 0. It contains architecture contracts, configuration/policy resolution, redaction logging, a minimal no-op tweak registry, and an isolated ASAR packaging fixture. **Do not install the Phase 0 fixture into a live Discord client.**
+> **Offline development checkpoint — not installable**
+> Aerisar includes the engineering foundation and unverified offline compatibility, diagnostics, settings and optimization implementation. Native Discord integration and release verification remain pending. **Do not install the ASAR fixture into a live Discord client.**
 
 ## Design Principles
 
@@ -44,6 +44,7 @@ Individual commands:
 
 - [AGENTS.md](AGENTS.md) — repository engineering rules
 - [Phase 0 Architecture](docs/architecture/phase-0-foundation.md)
+- [Implementation checkpoint](docs/architecture/implementation-status.md)
 - [ADRs](docs/adr/) — toolchain, ASAR packaging boundary, and config/policy resolution decisions
 - [CREDITS.md](CREDITS.md) and [NOTICE](NOTICE) — attributions and non-affiliation notice
 

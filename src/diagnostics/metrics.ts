@@ -28,7 +28,7 @@ export class ProcessMetricBuffer {
       throw new RangeError('Invalid diagnostics capacity');
     }
     this.#capacity = capacity;
-    this.#samples = Array.from({ length: capacity });
+    this.#samples = Array.from<ProcessMetricSample | undefined>({ length: capacity });
   }
 
   record(sample: ProcessMetricSample): boolean {
