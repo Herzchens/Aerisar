@@ -99,7 +99,11 @@ describe('Redactor and RingBufferLogger', () => {
     };
     circular['self'] = circular;
 
-    const sanitized = redactValue(circular, { maxDepth: 4, maxArrayItems: 2 });
+    const sanitized = redactValue(circular, {
+      maxDepth: 4,
+      maxArrayItems: 2,
+      allowedKeys: new Set(['safeCount', 'discordToken', 'rawMessage', 'rawBuffer', 'self']),
+    });
     assert.equal(isSanitizedRecord(sanitized), true);
     if (isSanitizedRecord(sanitized)) {
       assert.equal(sanitized['safeCount'], 5);
@@ -117,8 +121,53 @@ describe('Redactor and RingBufferLogger', () => {
     const longArr = redactValue([1, 2, 3, 4], { maxArrayItems: 2 });
     assert.deepEqual(longArr, [1, 2, '[+2 truncated items]']);
 
-    const deep = redactValue({ a: { b: { c: { d: 'too-deep' } } } }, { maxDepth: 2 });
+    const deep = redactValue(
+      { a: { b: { c: { d: 'too-deep' } } } },
+      { maxDepth: 2, allowedKeys: new Set(['a', 'b', 'c', 'd']) },
+    );
     assert.deepEqual(deep, { a: { b: '[MaxDepth]' } });
+  });
+
+  it('omits dynamic keys, avoids getters, and bounds aggregate redaction work', () => {
+    let getterCalls = 0;
+    const dynamic = {
+      'someone@example.invalid': 'secret value',
+      unknownPersonalLabel: 'private value',
+      get count() {
+        getterCalls += 1;
+        return 42;
+      },
+    };
+    const sanitized = redactValue(dynamic);
+    const encoded = JSON.stringify(sanitized);
+    assert.equal(encoded.includes('someone@example.invalid'), false);
+    assert.equal(encoded.includes('unknownPersonalLabel'), false);
+    assert.equal(encoded.includes('private value'), false);
+    assert.equal(getterCalls, 0);
+    assert.match(encoded, /Accessor omitted/);
+    const wide = Array.from({ length: 32 }, () => Array.from({ length: 32 }, () => 'x'));
+    const bounded = redactValue(wide, { maxNodes: 20 });
+    assert.match(JSON.stringify(bounded), /budget exhausted/);
+    assert.ok(JSON.stringify(redactValue(wide, { maxOutputChars: 32 })).length <= 34);
+    assert.equal(redactString('x'.repeat(9000)), '[REDACTED:OVERSIZE]');
+  });
+
+  it('isolates callbacks and prevents mutation of retained log entries', () => {
+    const logger = new RingBufferLogger({
+      onEntry: (entry) => {
+        Object.assign(entry, { message: 'callback mutation' });
+        throw new Error('callback failed');
+      },
+    });
+    const returned = logger.info('test', 'original', { password: 'secret' });
+    assert.ok(returned);
+    Object.assign(returned, { message: 'caller mutation' });
+    const exported = logger.exportEntries()[0];
+    assert.ok(exported);
+    Object.assign(exported, { message: 'export mutation' });
+    assert.equal(logger.exportEntries()[0]?.message, 'original');
+    assert.equal(logger.exportEntries()[0]?.context?.['password'], REDACTED_MARKER);
+    assert.equal(logger.callbackFailureCount, 1);
   });
 
   it('maintains bounded ring buffer capacity and filters by minLevel', () => {

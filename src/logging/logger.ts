@@ -113,6 +113,8 @@ export class RingBufferLogger {
       const redactedContext = redactValue(context);
       if (isSanitizedRecord(redactedContext)) {
         entryBase.context = redactedContext;
+      } else {
+        entryBase.context = { status: 'Context omitted by redaction budget' };
       }
     }
 

@@ -5,12 +5,48 @@ export interface RedactionOptions {
   readonly maxStringLength?: number;
   readonly maxKeys?: number;
   readonly maxArrayItems?: number;
+  readonly maxNodes?: number;
+  readonly maxOutputChars?: number;
+  readonly allowedKeys?: ReadonlySet<string>;
 }
 
 const DEFAULT_MAX_DEPTH = 5;
 const DEFAULT_MAX_STRING_LENGTH = 512;
 const DEFAULT_MAX_KEYS = 64;
 const DEFAULT_MAX_ARRAY_ITEMS = 32;
+const MAX_INPUT_STRING_CHARS = 8192;
+const MAX_TOTAL_INPUT_CHARS = 32768;
+const MAX_TOTAL_NODES = 256;
+const MAX_TOTAL_OUTPUT_CHARS = 16384;
+
+// Only structural diagnostic labels may survive in object keys. Callers can supply
+// a trusted schema-specific allowlist; arbitrary data-derived keys are never exported.
+const STRUCTURAL_KEYS: ReadonlySet<string> = new Set([
+  'code',
+  'topology',
+  'platform',
+  'effectivePreset',
+  'enabledCount',
+  'failedCount',
+  'count',
+  'index',
+  'tweakId',
+  'status',
+  'reason',
+  'causeMessage',
+  'durationMs',
+  'recordedAt',
+]);
+
+const STRUCTURAL_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const BUDGET_MARKER = '[Redaction budget exhausted]';
+
+function boundedLimit(requested: number | undefined, maximum: number): number {
+  if (requested === undefined || !Number.isFinite(requested)) {
+    return maximum;
+  }
+  return Math.max(0, Math.min(maximum, Math.trunc(requested)));
+}
 
 const SENSITIVE_KEY_NAMES: ReadonlySet<string> = new Set([
   'token',
@@ -102,6 +138,10 @@ export function isSensitiveKey(key: string): boolean {
 }
 
 export function redactString(input: string, maxLength = DEFAULT_MAX_STRING_LENGTH): string {
+  const limit = boundedLimit(maxLength, MAX_INPUT_STRING_CHARS);
+  if (input.length > MAX_INPUT_STRING_CHARS) {
+    return '[REDACTED:OVERSIZE]'.slice(0, limit);
+  }
   let out = input
     .replace(PEM_PRIVATE_KEY_RE, '[REDACTED:PRIVATE_KEY]')
     .replace(DISCORD_MFA_TOKEN_RE, '[REDACTED:TOKEN]')
@@ -132,8 +172,9 @@ export function redactString(input: string, maxLength = DEFAULT_MAX_STRING_LENGT
     .replace(QUOTED_POSIX_HOME_PATH_RE, (_m: string, q: string) => `${q}<USER_HOME>${q}`)
     .replace(POSIX_HOME_PATH_RE, '<USER_HOME>');
 
-  if (maxLength > 0 && out.length > maxLength) {
-    out = `${out.slice(0, maxLength)}…[truncated]`;
+  if (out.length > limit) {
+    const suffix = '…[truncated]';
+    out = `${out.slice(0, Math.max(0, limit - suffix.length))}${suffix}`.slice(0, limit);
   }
   return out;
 }
@@ -153,13 +194,35 @@ export function isSanitizedRecord(
 }
 
 export function redactValue(value: unknown, options: RedactionOptions = {}): SanitizedLogValue {
-  const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
-  const maxStringLength = options.maxStringLength ?? DEFAULT_MAX_STRING_LENGTH;
-  const maxKeys = options.maxKeys ?? DEFAULT_MAX_KEYS;
-  const maxArrayItems = options.maxArrayItems ?? DEFAULT_MAX_ARRAY_ITEMS;
+  const maxDepth = boundedLimit(options.maxDepth, DEFAULT_MAX_DEPTH);
+  const maxStringLength = boundedLimit(options.maxStringLength, DEFAULT_MAX_STRING_LENGTH);
+  const maxKeys = boundedLimit(options.maxKeys, DEFAULT_MAX_KEYS);
+  const maxArrayItems = boundedLimit(options.maxArrayItems, DEFAULT_MAX_ARRAY_ITEMS);
+  const maxNodes = boundedLimit(options.maxNodes, MAX_TOTAL_NODES);
+  const maxOutputChars = boundedLimit(options.maxOutputChars, MAX_TOTAL_OUTPUT_CHARS);
   const seen = new WeakSet<object>();
+  let visitedNodes = 0;
+  let inputChars = 0;
+  let exhausted = false;
+
+  function spend(nodes: number, chars = 0): boolean {
+    if (visitedNodes + nodes > maxNodes || inputChars + chars > MAX_TOTAL_INPUT_CHARS) {
+      exhausted = true;
+      return false;
+    }
+    visitedNodes += nodes;
+    inputChars += chars;
+    return true;
+  }
+
+  function visitString(current: string, limit: number): string {
+    return spend(0, current.length) ? redactString(current, limit) : BUDGET_MARKER;
+  }
 
   function visit(current: unknown, depth: number): SanitizedLogValue {
+    if (!spend(1)) {
+      return BUDGET_MARKER;
+    }
     if (current === null || current === undefined) {
       return null;
     }
@@ -170,10 +233,12 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
       return Number.isFinite(current) ? current : String(current);
     }
     if (typeof current === 'bigint') {
-      return current.toString();
+      return current >= BigInt(Number.MIN_SAFE_INTEGER) && current <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? current.toString()
+        : '[BigInt omitted]';
     }
     if (typeof current === 'string') {
-      return redactString(current, maxStringLength);
+      return visitString(current, maxStringLength);
     }
     if (typeof current === 'symbol' || typeof current === 'function') {
       return `[${typeof current}]`;
@@ -194,8 +259,8 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
 
     if (current instanceof Error) {
       return {
-        name: redactString(current.name, 64),
-        message: redactString(current.message, maxStringLength),
+        name: visitString(current.name, 64),
+        message: visitString(current.message, maxStringLength),
       };
     }
 
@@ -215,37 +280,62 @@ export function redactValue(value: unknown, options: RedactionOptions = {}): San
       const limit = Math.min(current.length, maxArrayItems);
       const items: SanitizedLogValue[] = [];
       for (let i = 0; i < limit; i += 1) {
-        items.push(visit(current[i], depth + 1));
+        if (exhausted) {
+          break;
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(current, String(i));
+        items.push(
+          descriptor !== undefined && 'value' in descriptor
+            ? visit(descriptor.value, depth + 1)
+            : null,
+        );
       }
-      if (current.length > limit) {
+      if (exhausted) {
+        items.push(BUDGET_MARKER);
+      } else if (current.length > limit) {
         items.push(`[+${current.length - limit} truncated items]`);
       }
       return items;
     }
 
     const record: Record<string, SanitizedLogValue> = {};
-    const entries = Object.entries(current);
-    const limit = Math.min(entries.length, maxKeys);
-    for (let i = 0; i < limit; i += 1) {
-      const entry = entries[i];
-      if (entry === undefined) {
+    let count = 0;
+    for (const key in current) {
+      if (!Object.hasOwn(current, key)) {
         continue;
       }
-      const [key, rawProp] = entry;
+      if (count >= maxKeys || exhausted || !spend(1, key.length)) {
+        record['_truncatedKeys'] = true;
+        break;
+      }
+      count += 1;
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      const isKnownKey =
+        STRUCTURAL_KEY_RE.test(key) &&
+        (STRUCTURAL_KEYS.has(key) ||
+          SENSITIVE_KEY_NAMES.has(normalizeKeyName(key)) ||
+          options.allowedKeys?.has(key) === true);
+      if (!isKnownKey || redactString(key, 64) !== key) {
+        record[`[REDACTED_KEY:${count}]`] = REDACTED_MARKER;
         continue;
       }
       if (isSensitiveKey(key)) {
         record[key] = REDACTED_MARKER;
       } else {
-        record[key] = visit(rawProp, depth + 1);
+        const descriptor = Object.getOwnPropertyDescriptor(current, key);
+        record[key] =
+          descriptor !== undefined && 'value' in descriptor
+            ? visit(descriptor.value, depth + 1)
+            : '[Accessor omitted]';
       }
-    }
-    if (entries.length > limit) {
-      record['_truncatedKeys'] = entries.length - limit;
     }
     return record;
   }
 
-  return visit(value, 0);
+  const sanitized = visit(value, 0);
+  return JSON.stringify(sanitized).length <= maxOutputChars
+    ? sanitized
+    : BUDGET_MARKER.slice(0, maxOutputChars);
 }
