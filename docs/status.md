@@ -3,6 +3,8 @@
 "Tested" means automated tests with stand-in Electron objects, fixtures or file copies.
 **Aerisar has not been run inside a Discord client.**
 
+The plan for the first client run is in [live-validation.md](live-validation.md).
+
 ## Checked in isolated Electron 44.9.3 (Windows)
 
 `pnpm run test:electron` with `AERISAR_ELECTRON` set to a locally provided executable (not run in CI).
@@ -25,13 +27,21 @@ None of this covers Discord's own page, CSP, tray or desktop core, nor Vencord.
 - Installer refusal while Discord is running; Quick Start restoration on uninstall.
 - Redacted local diagnostics export, on-demand process metrics and per-process-generation growth
   between samples. Processes whose start time is unknown are never compared.
-- Quick Start refuses linked paths and settings targets that are not a Discord `settings.json`
-  (`unsafe-path`). A link created between the check and the write is not defended against.
+- Quick Start refuses a link at any ancestor of its paths (including a redirected profile), a
+  missing configuration root and any target that is not a Discord `settings.json` (`unsafe-path`).
+  Ownership is bound to the configuration root of the current run: a marker naming another file is
+  kept and nothing is written (`restore-failed`). A link created between the check and the write is
+  not defended against.
 - Offline retaining-path analysis: `node scripts/retainers.mjs <file.heapsnapshot>` on a snapshot
   you captured yourself. Aerisar never captures one. It gives one shortest strong path to the
   largest instance of each type and self sizes, not dominator retained sizes; files over 500 MiB
   are refused. Identifier-like class and property names appear in the output, so review it before
   sharing.
+- Limits of that analysis: it covers the V8 heap only, not GPU, media or native-module memory;
+  capturing a snapshot pauses the renderer and forces a collection, so it perturbs what it measures;
+  `WeakMap` entries appear as internal edges and can be reported as if they held strongly. The
+  maintainer's historical snapshot of about 522 MiB cannot be processed: it exceeds Node's maximum
+  string length (about 512 MiB), so raising the cap would not help. A streaming reader is deferred.
 
 ## Experimental (opt-in, effect on a real client unmeasured)
 

@@ -49,7 +49,7 @@ node scripts/aerisar.mjs recover --resources "$env:LOCALAPPDATA\Discord\app-<ver
 Manual fallback: copy `aerisar-stock.asar` over the replaced archive, or reinstall Discord.
 
 Uninstall removes the Quick Start key if Aerisar still owns it; if that fails it exits with code 3 and
-says so. Without `--allow-live` it never reads or writes your configuration directory (`--app-data`
+says so. This also happens when `DISCORD_USER_DATA_DIR` differs from when the key was written. Without `--allow-live` it never reads or writes your configuration directory (`--app-data`
 selects a directory inside a fixture). Manual restoration does not: remove
 `DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS` from Discord's `settings.json`.
 
