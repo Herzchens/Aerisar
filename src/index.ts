@@ -16,3 +16,6 @@ export * from './packaging/manifest.ts';
 export * from './registry/builtin-tweaks.ts';
 export * from './registry/registry.ts';
 export * from './registry/types.ts';
+export * from './compatibility/topology.ts';
+export * from './compatibility/recovery.ts';
+export * from './diagnostics/metrics.ts';
