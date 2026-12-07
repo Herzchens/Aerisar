@@ -210,6 +210,10 @@ export function installSettingsUi(options: {
         return null;
       case 'clear-crash-loop':
         return runtime.clearCrashLoop();
+      case 'alloc-start':
+        return runtime.allocations.start();
+      case 'alloc-stop':
+        return runtime.allocations.stop();
       case 'sample':
         return runtime.collectDiagnostics();
       case 'export':
