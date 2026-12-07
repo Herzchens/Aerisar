@@ -14,6 +14,7 @@ import {
   validateAsarArchiveEntryPath,
 } from '../../src/packaging/asar-packager.ts';
 import {
+  computeSha256Hex,
   parseSha256Sums,
   validateSafeRelativeFilename,
   verifySha256SumsInDirectory,
@@ -284,16 +285,31 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
         assert.equal(verifyMismatch.error.code, 'INTEGRITY_MISMATCH');
       }
 
-      // Reject symlink entries during checksum verification
-      const realDir = path.join(tmpDir, 'target-dir');
-      const linkEntry = path.join(tmpDir, 'linked.asar');
-      await fs.mkdir(realDir);
-      await fs.symlink(realDir, linkEntry, process.platform === 'win32' ? 'junction' : 'dir');
+      // Reject symlink entries and symlinked ancestor directories during checksum verification
+      const outsideDir = path.join(tmpDir, 'outside');
+      const verifyDir = path.join(tmpDir, 'verify-root');
+      await fs.mkdir(outsideDir);
+      await fs.mkdir(verifyDir);
+      const outsideBytes = Buffer.from('escaped-payload', 'utf8');
+      await fs.writeFile(path.join(outsideDir, 'artifact.bin'), outsideBytes);
+      const outsideHash = computeSha256Hex(outsideBytes);
+
+      const linkEntry = path.join(verifyDir, 'linked.asar');
+      await fs.symlink(outsideDir, linkEntry, process.platform === 'win32' ? 'junction' : 'dir');
       const linkSums = `${'a'.repeat(64)}  linked.asar\n`;
-      const symlinkVerify = await verifySha256SumsInDirectory(tmpDir, linkSums);
+      const symlinkVerify = await verifySha256SumsInDirectory(verifyDir, linkSums);
       assert.equal(symlinkVerify.ok, false);
       if (!symlinkVerify.ok) {
         assert.equal(symlinkVerify.error.code, 'PATH_TRAVERSAL_REJECTED');
+      }
+
+      const ancestorSymlinkVerify = await verifySha256SumsInDirectory(
+        verifyDir,
+        `${outsideHash}  linked.asar/artifact.bin\n`,
+      );
+      assert.equal(ancestorSymlinkVerify.ok, false);
+      if (!ancestorSymlinkVerify.ok) {
+        assert.equal(ancestorSymlinkVerify.error.code, 'PATH_TRAVERSAL_REJECTED');
       }
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
@@ -483,6 +499,34 @@ describe('Security boundaries: IPC, prototype pollution, path traversal, and int
       if (!res.ok) {
         assert.equal(res.error.code, 'PATH_TRAVERSAL_REJECTED');
       }
+    }
+
+    // Reject symlinked alias directories that point to a live Discord installation
+    const aliasRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aerisar-alias-'));
+    try {
+      const targetLive = path.join(aliasRoot, 'Discord', 'app-1.0.9271', 'resources');
+      const aliasOut = path.join(aliasRoot, 'safe-looking-link');
+      await fs.mkdir(targetLive, { recursive: true });
+      await fs.symlink(targetLive, aliasOut, process.platform === 'win32' ? 'junction' : 'dir');
+
+      for (const candidateOut of [aliasOut, path.join(aliasOut, 'nested')]) {
+        const aliasRes = await buildAsarFixture({
+          outputDir: candidateOut,
+          version: '0.1.0-alpha.0',
+          channel: 'dev',
+          commitSha: 'abcdef1',
+          bundleCode: Buffer.from('module.exports = {};\n', 'utf8'),
+          licenseText: Buffer.from('AGPL-3.0\n', 'utf8'),
+          noticeText: Buffer.from('NOTICE\n', 'utf8'),
+          creditsText: Buffer.from('CREDITS\n', 'utf8'),
+        });
+        assert.equal(aliasRes.ok, false, candidateOut);
+        if (!aliasRes.ok) {
+          assert.equal(aliasRes.error.code, 'PATH_TRAVERSAL_REJECTED');
+        }
+      }
+    } finally {
+      await fs.rm(aliasRoot, { recursive: true, force: true });
     }
   });
 });

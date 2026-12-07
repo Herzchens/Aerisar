@@ -152,7 +152,69 @@ export async function verifySha256SumsInDirectory(
   }
 
   const resolvedBase = path.resolve(baseDir);
+  const realBaseRes = await tryCatchAsync(
+    () => fs.realpath(resolvedBase),
+    (cause) =>
+      createAerisarError('INTEGRITY_MISMATCH', 'Failed to resolve checksum base directory', {
+        cause,
+      }),
+  );
+  if (!realBaseRes.ok) {
+    return realBaseRes;
+  }
+  const realBase = realBaseRes.value;
+
   for (const entry of parsed.value) {
+    const segments = entry.filename.split('/');
+    let currentPath = resolvedBase;
+    for (let idx = 0; idx < segments.length; idx += 1) {
+      const seg = segments[idx];
+      if (seg === undefined) {
+        continue;
+      }
+      currentPath = path.join(currentPath, seg);
+      const isLeaf = idx === segments.length - 1;
+      const statRes = await tryCatchAsync(
+        () => fs.lstat(currentPath),
+        (cause) =>
+          createAerisarError(
+            'INTEGRITY_MISMATCH',
+            `Failed to stat artifact "${entry.filename}" for checksum verification`,
+            { cause, metadata: { filename: entry.filename } },
+          ),
+      );
+      if (!statRes.ok) {
+        return statRes;
+      }
+      if (statRes.value.isSymbolicLink()) {
+        return err(
+          createAerisarError(
+            'PATH_TRAVERSAL_REJECTED',
+            `Symlink component in "${entry.filename}" is forbidden during checksum verification`,
+            { metadata: { filename: entry.filename } },
+          ),
+        );
+      }
+      if (!isLeaf && !statRes.value.isDirectory()) {
+        return err(
+          createAerisarError(
+            'INTEGRITY_MISMATCH',
+            `Checksum ancestor in "${entry.filename}" is not a directory`,
+            { metadata: { filename: entry.filename } },
+          ),
+        );
+      }
+      if (isLeaf && !statRes.value.isFile()) {
+        return err(
+          createAerisarError(
+            'INTEGRITY_MISMATCH',
+            `Checksum target "${entry.filename}" is not a regular file`,
+            { metadata: { filename: entry.filename } },
+          ),
+        );
+      }
+    }
+
     const candidatePath = path.resolve(resolvedBase, entry.filename);
     const relative = path.relative(resolvedBase, candidatePath);
     if (relative.startsWith('..') || path.isAbsolute(relative) || relative.length === 0) {
@@ -161,39 +223,30 @@ export async function verifySha256SumsInDirectory(
       );
     }
 
-    const statRes = await tryCatchAsync(
-      () => fs.lstat(candidatePath),
+    const realCandidateRes = await tryCatchAsync(
+      () => fs.realpath(candidatePath),
       (cause) =>
         createAerisarError(
           'INTEGRITY_MISMATCH',
-          `Failed to stat artifact "${entry.filename}" for checksum verification`,
+          `Failed to resolve artifact "${entry.filename}" for checksum verification`,
           { cause, metadata: { filename: entry.filename } },
         ),
     );
-    if (!statRes.ok) {
-      return statRes;
+    if (!realCandidateRes.ok) {
+      return realCandidateRes;
     }
-    if (statRes.value.isSymbolicLink()) {
+    const realRel = path.relative(realBase, realCandidateRes.value);
+    if (realRel.startsWith('..') || path.isAbsolute(realRel) || realRel.length === 0) {
       return err(
         createAerisarError(
           'PATH_TRAVERSAL_REJECTED',
-          `Symlink artifact "${entry.filename}" is forbidden during checksum verification`,
-          { metadata: { filename: entry.filename } },
-        ),
-      );
-    }
-    if (!statRes.value.isFile()) {
-      return err(
-        createAerisarError(
-          'INTEGRITY_MISMATCH',
-          `Checksum target "${entry.filename}" is not a regular file`,
-          { metadata: { filename: entry.filename } },
+          'Canonical checksum target escapes base directory',
         ),
       );
     }
 
     const fileRead = await tryCatchAsync(
-      () => fs.readFile(candidatePath),
+      () => fs.readFile(realCandidateRes.value),
       (cause) =>
         createAerisarError(
           'INTEGRITY_MISMATCH',

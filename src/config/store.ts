@@ -189,7 +189,15 @@ export class ConfigStore {
           }),
         );
         if (this.#onListenerError !== undefined) {
-          this.#onListenerError(cause);
+          try {
+            this.#onListenerError(cause);
+          } catch (callbackCause: unknown) {
+            listenerErrors.push(
+              createAerisarError('INVALID_INPUT', 'Config listener error callback threw', {
+                cause: callbackCause,
+              }),
+            );
+          }
         }
       }
     }

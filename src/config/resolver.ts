@@ -263,11 +263,15 @@ export function resolvePolicy(
       string,
       { readonly state: TweakEffectiveState; readonly reason: string }
     >();
+    const blockedPeers = new Map<
+      string,
+      { readonly kind: 'higher' | 'equal'; readonly peers: readonly string[] }
+    >();
     const tierConflicts: PolicyConflictRecord[] = [];
     const recordedConflictPairs = new Set<string>();
 
     for (const tier of [3, 2, 1] as const) {
-      const higherBlocked: Array<readonly [string, string]> = [];
+      const higherBlocked: Array<readonly [string, readonly string[]]> = [];
       for (const def of tweaks) {
         const candidate = survivors.get(def.id);
         if (candidate === undefined || candidate.priorityTier !== tier) {
@@ -277,31 +281,32 @@ export function resolvePolicy(
         if (conflictIds === undefined) {
           continue;
         }
-        let supersedingId: string | undefined;
+        const supersedingIds: string[] = [];
         for (const otherDef of tweaks) {
           if (!conflictIds.has(otherDef.id)) {
             continue;
           }
           const other = survivors.get(otherDef.id);
           if (other !== undefined && other.priorityTier > tier) {
-            supersedingId = otherDef.id;
-            break;
+            supersedingIds.push(otherDef.id);
           }
         }
-        if (supersedingId !== undefined) {
-          higherBlocked.push([def.id, supersedingId]);
+        if (supersedingIds.length > 0) {
+          higherBlocked.push([def.id, supersedingIds]);
         }
       }
 
-      for (const [blockedId, blockerId] of higherBlocked) {
+      for (const [blockedId, blockerIds] of higherBlocked) {
+        const primaryBlocker = blockerIds[0] ?? '';
         survivors.delete(blockedId);
         tierBlocked.set(blockedId, {
           state: 'skipped-incompatible',
-          reason: `Skipped: superseded by higher-precedence conflicting tweak "${blockerId}"`,
+          reason: `Skipped: superseded by higher-precedence conflicting tweak "${primaryBlocker}"`,
         });
+        blockedPeers.set(blockedId, { kind: 'higher', peers: blockerIds });
       }
 
-      const equalBlocked: Array<readonly [string, string]> = [];
+      const equalBlocked: Array<readonly [string, readonly string[]]> = [];
       for (const def of tweaks) {
         const candidate = survivors.get(def.id);
         if (candidate === undefined || candidate.priorityTier !== tier) {
@@ -311,16 +316,14 @@ export function resolvePolicy(
         if (conflictIds === undefined) {
           continue;
         }
-        let firstEqualConflict: string | undefined;
+        const equalConflictIds: string[] = [];
         for (const otherDef of tweaks) {
           if (!conflictIds.has(otherDef.id)) {
             continue;
           }
           const other = survivors.get(otherDef.id);
           if (other !== undefined && other.priorityTier === tier) {
-            if (firstEqualConflict === undefined) {
-              firstEqualConflict = otherDef.id;
-            }
+            equalConflictIds.push(otherDef.id);
             const sortedPair: readonly [string, string] =
               def.id < otherDef.id ? [def.id, otherDef.id] : [otherDef.id, def.id];
             const pairKey = `${sortedPair[0]}::${sortedPair[1]}`;
@@ -333,41 +336,108 @@ export function resolvePolicy(
             }
           }
         }
-        if (firstEqualConflict !== undefined) {
-          equalBlocked.push([def.id, firstEqualConflict]);
+        if (equalConflictIds.length > 0) {
+          equalBlocked.push([def.id, equalConflictIds]);
         }
       }
 
-      for (const [blockedId, peerId] of equalBlocked) {
+      for (const [blockedId, peerIds] of equalBlocked) {
+        const primaryPeer = peerIds[0] ?? '';
         survivors.delete(blockedId);
         tierBlocked.set(blockedId, {
           state: 'skipped-incompatible',
-          reason: `Skipped: equal-precedence conflict with "${peerId}"`,
+          reason: `Skipped: equal-precedence conflict with "${primaryPeer}"`,
         });
+        blockedPeers.set(blockedId, { kind: 'equal', peers: peerIds });
       }
     }
 
-    let prunedByLostPrereq = false;
+    // Compute the subset of survivors whose transitive prerequisites all remain in survivors.
+    const validSurvivors = new Set<string>();
     for (const def of tweaks) {
-      if (!working.has(def.id)) {
+      if (!survivors.has(def.id)) {
         continue;
       }
-      const missingPrereq = def.prerequisites.find((prereqId) => !survivors.has(prereqId));
-      if (missingPrereq !== undefined) {
-        survivors.delete(def.id);
-        permanentlyRejected.set(def.id, {
-          state: 'skipped-incompatible',
-          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
-        });
-        prunedByLostPrereq = true;
+      if (def.prerequisites.every((prereqId) => validSurvivors.has(prereqId))) {
+        validSurvivors.add(def.id);
       }
     }
 
-    if (!prunedByLostPrereq) {
+    if (validSurvivors.size === survivors.size) {
       finalSurvivors = survivors;
       finalTierBlocked = tierBlocked;
       finalConflicts = tierConflicts;
       break;
+    }
+
+    // Identify unconditionally dead nodes so temporary conflict losers whose blockers themselves
+    // lack prerequisites can recover on the next pass.
+    const unconditionallyDead = new Set<string>();
+    for (const def of tweaks) {
+      const info = blockedPeers.get(def.id);
+      if (info === undefined) {
+        continue;
+      }
+      if (info.kind === 'higher') {
+        if (info.peers.some((peerId) => validSurvivors.has(peerId))) {
+          unconditionallyDead.add(def.id);
+        }
+      } else if (def.prerequisites.every((prereqId) => validSurvivors.has(prereqId))) {
+        const peerIsReady = info.peers.some((peerId) => {
+          const peerDef = tweaks.find((t) => t.id === peerId);
+          return (
+            peerDef !== undefined &&
+            peerDef.prerequisites.every((prereqId) => validSurvivors.has(prereqId))
+          );
+        });
+        if (peerIsReady) {
+          unconditionallyDead.add(def.id);
+        }
+      }
+    }
+
+    for (const def of tweaks) {
+      if (!working.has(def.id) || unconditionallyDead.has(def.id)) {
+        continue;
+      }
+      if (def.prerequisites.some((prereqId) => unconditionallyDead.has(prereqId))) {
+        unconditionallyDead.add(def.id);
+      }
+    }
+
+    let rejectedAny = false;
+    for (const def of tweaks) {
+      if (!survivors.has(def.id) || validSurvivors.has(def.id)) {
+        continue;
+      }
+      if (unconditionallyDead.has(def.id)) {
+        const missingPrereq =
+          def.prerequisites.find((prereqId) => !validSurvivors.has(prereqId)) ??
+          def.prerequisites[0] ??
+          '';
+        permanentlyRejected.set(def.id, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+        });
+        rejectedAny = true;
+      }
+    }
+
+    // Break symmetric mutual-contradiction cycles where broken blockers depend on each other's victims.
+    if (!rejectedAny) {
+      for (const def of tweaks) {
+        if (!survivors.has(def.id) || validSurvivors.has(def.id)) {
+          continue;
+        }
+        const missingPrereq =
+          def.prerequisites.find((prereqId) => !validSurvivors.has(prereqId)) ??
+          def.prerequisites[0] ??
+          '';
+        permanentlyRejected.set(def.id, {
+          state: 'skipped-incompatible',
+          reason: `Skipped: prerequisite "${missingPrereq}" is not active`,
+        });
+      }
     }
   }
 

@@ -101,6 +101,105 @@ function assertNotLiveDiscordPath(targetPath: string): Result<void, AerisarError
   return ok(undefined);
 }
 
+async function resolveSafeOutputDirectory(
+  targetPath: string,
+): Promise<Result<string, AerisarError>> {
+  const resolvedTarget = path.resolve(targetPath);
+  const directGuard = assertNotLiveDiscordPath(resolvedTarget);
+  if (!directGuard.ok) {
+    return directGuard;
+  }
+
+  // Walk up to the nearest existing ancestor, verify its realpath does not alias a live
+  // Discord installation, and reject a symlink directly at the output target or inside it.
+  try {
+    const targetStat = await fs.lstat(resolvedTarget);
+    if (targetStat.isSymbolicLink()) {
+      return err(
+        createAerisarError('PATH_TRAVERSAL_REJECTED', 'Refusing symlinked ASAR output directory'),
+      );
+    }
+  } catch (cause: unknown) {
+    const code =
+      typeof cause === 'object' && cause !== null && 'code' in cause
+        ? String((cause as { code: unknown }).code)
+        : '';
+    if (code !== 'ENOENT') {
+      return err(createAerisarError('IO_FAILED', 'Failed to inspect ASAR output path', { cause }));
+    }
+  }
+
+  const parsedRoot = path.parse(resolvedTarget).root;
+  let cursor = resolvedTarget;
+  const trailingMissing: string[] = [];
+  while (cursor !== parsedRoot) {
+    try {
+      await fs.lstat(cursor);
+      break;
+    } catch (cause: unknown) {
+      const code =
+        typeof cause === 'object' && cause !== null && 'code' in cause
+          ? String((cause as { code: unknown }).code)
+          : '';
+      if (code !== 'ENOENT') {
+        return err(
+          createAerisarError('IO_FAILED', 'Failed to inspect ASAR output ancestor', { cause }),
+        );
+      }
+      trailingMissing.unshift(path.basename(cursor));
+      cursor = path.dirname(cursor);
+    }
+  }
+
+  const realAncestorRes = await tryCatchAsync(
+    () => fs.realpath(cursor),
+    (cause) =>
+      createAerisarError('IO_FAILED', 'Failed to resolve ASAR output directory', { cause }),
+  );
+  if (!realAncestorRes.ok) {
+    return realAncestorRes;
+  }
+
+  const canonicalTarget =
+    trailingMissing.length > 0
+      ? path.join(realAncestorRes.value, ...trailingMissing)
+      : realAncestorRes.value;
+  const canonicalGuard = assertNotLiveDiscordPath(canonicalTarget);
+  if (!canonicalGuard.ok) {
+    return canonicalGuard;
+  }
+
+  for (const file of ['app.asar', 'app.asar.tmp', 'manifest.json', 'SHA256SUMS.txt']) {
+    const artifactPath = path.join(canonicalTarget, file);
+    try {
+      const st = await fs.lstat(artifactPath);
+      if (st.isSymbolicLink()) {
+        return err(
+          createAerisarError(
+            'PATH_TRAVERSAL_REJECTED',
+            `Refusing symlinked output artifact "${file}"`,
+            { metadata: { file } },
+          ),
+        );
+      }
+    } catch (cause: unknown) {
+      const code =
+        typeof cause === 'object' && cause !== null && 'code' in cause
+          ? String((cause as { code: unknown }).code)
+          : '';
+      if (code !== 'ENOENT') {
+        return err(
+          createAerisarError('IO_FAILED', `Failed to inspect output artifact "${file}"`, {
+            cause,
+          }),
+        );
+      }
+    }
+  }
+
+  return ok(canonicalTarget);
+}
+
 export function validateAsarArchiveEntryPath(archiveEntry: string): Result<string, AerisarError> {
   const safePath = validateSafeRelativeFilename(archiveEntry);
   if (!safePath.ok) {
@@ -147,7 +246,7 @@ export async function buildAsarFixtureFromEntries(
   entries: readonly AsarFixtureEntry[],
   manifestInput: Omit<ReleaseManifest, 'schemaVersion' | 'name' | 'license' | 'artifacts'>,
 ): Promise<Result<BuiltAsarFixture, AerisarError>> {
-  const safeOutputGuard = assertNotLiveDiscordPath(outputDir);
+  const safeOutputGuard = await resolveSafeOutputDirectory(outputDir);
   if (!safeOutputGuard.ok) {
     return safeOutputGuard;
   }
@@ -190,7 +289,7 @@ export async function buildAsarFixtureFromEntries(
     };
   });
 
-  const resolvedOut = path.resolve(outputDir);
+  const resolvedOut = safeOutputGuard.value;
   const asarPath = path.join(resolvedOut, 'app.asar');
   const tempAsarPath = path.join(resolvedOut, 'app.asar.tmp');
 

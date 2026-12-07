@@ -155,6 +155,28 @@ describe('Configuration schema, validation, fallback, and ConfigStore lifecycle'
       assert.equal(noHookApply.value.listenerErrors.length, 1);
     }
 
+    // Throwing onListenerError callback must not block subsequent subscribers or abort applyDraft
+    const throwingHookStore = ConfigStore.createDefault(undefined, () => {
+      throw new Error('error callback failed');
+    });
+    let secondSubscriberCalled = false;
+    throwingHookStore.subscribe(() => {
+      throw new Error('first subscriber failed');
+    });
+    throwingHookStore.subscribe(() => {
+      secondSubscriberCalled = true;
+    });
+    assert.equal(throwingHookStore.updateDraft({ selectedPreset: 'balanced' }).ok, true);
+    const throwingHookApply = throwingHookStore.applyDraft(
+      registryRes.value,
+      PHASE0_FIXTURE_CAPABILITIES,
+    );
+    assert.equal(throwingHookApply.ok, true);
+    assert.equal(secondSubscriberCalled, true);
+    if (throwingHookApply.ok) {
+      assert.equal(throwingHookApply.value.listenerErrors.length, 2);
+    }
+
     unsubThrowing();
     unsubscribe();
   });

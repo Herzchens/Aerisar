@@ -393,6 +393,39 @@ describe('TweakRegistry and Policy Resolution', () => {
       assert.equal(chainRes.enabledIds.includes('Z-SURVIVE'), true);
     }
 
+    // Recover dependents when their temporarily blocked prerequisite recovers after a broken blocker is pruned:
+    // Preset P, A(req P), R; explicit B(req R, conflicts P) and D(conflicts R).
+    // D kills R -> B fails prereq R -> P recovers -> A must also recover and activate.
+    const recoverRegRes = TweakRegistry.create([
+      makeStubTweak({ id: 'REC-P', defaultPresets: ['balanced'] }),
+      makeStubTweak({ id: 'REC-A', prerequisites: ['REC-P'], defaultPresets: ['balanced'] }),
+      makeStubTweak({ id: 'REC-R', defaultPresets: ['balanced'] }),
+      makeStubTweak({
+        id: 'REC-B',
+        prerequisites: ['REC-R'],
+        defaultPresets: [],
+        conflictsWith: ['REC-P'],
+      }),
+      makeStubTweak({ id: 'REC-D', defaultPresets: [], conflictsWith: ['REC-R'] }),
+    ]);
+    assert.equal(recoverRegRes.ok, true);
+    if (recoverRegRes.ok) {
+      const recoverRes = resolvePolicy(
+        {
+          ...DEFAULT_CONFIG_V1,
+          selectedPreset: 'balanced',
+          tweakOverrides: { 'REC-B': 'enabled', 'REC-D': 'enabled' },
+        },
+        recoverRegRes.value,
+        PHASE0_FIXTURE_CAPABILITIES,
+      );
+      assert.equal(recoverRes.enabledIds.includes('REC-D'), true);
+      assert.equal(recoverRes.enabledIds.includes('REC-P'), true);
+      assert.equal(recoverRes.enabledIds.includes('REC-A'), true);
+      assert.equal(recoverRes.enabledIds.includes('REC-R'), false);
+      assert.equal(recoverRes.enabledIds.includes('REC-B'), false);
+    }
+
     // RAM Altman summary must respect platform compatibility and protected activity guards
     const linuxRamAltman = resolvePolicy(
       { ...DEFAULT_CONFIG_V1, ramAltmanUnlocked: true, selectedPreset: 'ram-altman' },
