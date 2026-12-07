@@ -5,8 +5,8 @@
 Aerisar is an independently developed performance, resource optimization, privacy, and reliability engine for the official Discord Desktop client, inspired by [OpenAsar](https://github.com/GooseMod/OpenAsar).
 
 > [!WARNING]
-> **Phase 0 Engineering Foundation**
-> Aerisar is currently in Phase 0. It contains architecture contracts, configuration/policy resolution, redaction logging, a minimal no-op tweak registry, and an isolated ASAR packaging fixture. **Do not install the Phase 0 fixture into a live Discord client.**
+> **Phase 1 — Bootstrap, Compatibility, and Diagnostics (Isolated Fixtures)**
+> Aerisar is currently in active Phase 1 development. Offline topology classification, transactional staging/rollback, crash-loop safe mode, disk-backed policy wiring, and read-only diagnostics are validated exclusively in isolated fixtures. **Do not install into a live Discord client without explicit maintainer approval.**
 
 ## Design Principles
 
@@ -36,15 +36,16 @@ Individual commands:
 - `pnpm run lint` — run strict static checks with `oxlint`
 - `pnpm run typecheck` — run strict TypeScript 7.0.2 checking (`tsc --noEmit`)
 - `pnpm run verify:hygiene` — validate dependency pinning, action SHA pins, and repository hygiene
-- `pnpm run build` — bundle the Phase 0 no-op CJS bootstrap fixture via `esbuild` into `dist/bundle/`
-- `pnpm run test` — execute unit, integration, and security tests using `node --test`
+- `pnpm run build` — bundle the CJS Electron/fixture bootstrap entry via `esbuild` into `dist/bundle/`
+- `pnpm run test` — execute unit, integration, fault-injection, and security tests using `node --test`
 - `pnpm run package:fixture` — build and verify the isolated `dist/release/app.asar`, `manifest.json`, and `SHA256SUMS.txt`
 
 ## Documentation
 
 - [AGENTS.md](AGENTS.md) — repository engineering rules
 - [Phase 0 Architecture](docs/architecture/phase-0-foundation.md)
-- [ADRs](docs/adr/) — toolchain, ASAR packaging boundary, and config/policy resolution decisions
+- [Phase 1 Architecture](docs/architecture/phase-1-bootstrap-and-diagnostics.md)
+- [ADRs](docs/adr/) — toolchain, ASAR packaging boundary, policy resolution, and Phase 1 bootstrap/diagnostics decisions
 - [CREDITS.md](CREDITS.md) and [NOTICE](NOTICE) — attributions and non-affiliation notice
 
 ## License
