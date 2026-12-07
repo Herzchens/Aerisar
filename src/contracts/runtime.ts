@@ -97,6 +97,48 @@ export const HOST_TOPOLOGY_KINDS = [
 
 export type HostTopologyKind = (typeof HOST_TOPOLOGY_KINDS)[number];
 
+export const RELEASE_CHANNEL_KINDS = ['stable', 'ptb', 'canary', 'development', 'unknown'] as const;
+
+export type ReleaseChannelKind = (typeof RELEASE_CHANNEL_KINDS)[number];
+
+export const DISCORD_PROCESS_ROLES = [
+  'browser',
+  'renderer',
+  'gpu-process',
+  'utility',
+  'crashpad-handler',
+  'preload',
+  'node-fixture',
+  'unknown',
+] as const;
+
+export type DiscordProcessRole = (typeof DISCORD_PROCESS_ROLES)[number];
+
+export const DESKTOP_CORE_STARTUP_KEYS = [
+  'Constants',
+  'GPUSettings',
+  'analytics',
+  'appSettings',
+  'autoStart',
+  'buildInfo',
+  'crashReporterSetup',
+  'logger',
+  'paths',
+  'splashScreen',
+  'updater',
+] as const;
+
+export type DesktopCoreStartupKey = (typeof DESKTOP_CORE_STARTUP_KEYS)[number];
+
+export const COMPATIBILITY_VERDICTS = [
+  'compatible',
+  'degraded',
+  'incompatible',
+  'unknown',
+] as const;
+
+export type CompatibilityVerdict = (typeof COMPATIBILITY_VERDICTS)[number];
+
 export const ELECTRON_RUNTIME_ROLES = [
   'electron-main',
   'electron-preload',

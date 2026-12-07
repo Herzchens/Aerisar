@@ -11,6 +11,7 @@ import {
 import { createAerisarError, type AerisarError } from '../contracts/errors.ts';
 import { err, ok, tryCatch, tryCatchAsync, type Result } from '../contracts/result.ts';
 import { SUPPORTED_PLATFORMS } from '../contracts/runtime.ts';
+import { resolveSafeDirectoryPath } from '../compatibility/path-guards.ts';
 import {
   computeSha256Hex,
   formatSha256Sums,
@@ -75,129 +76,13 @@ export interface BuiltAsarFixture {
   readonly archiveEntries: readonly string[];
 }
 
-function assertNotLiveDiscordPath(targetPath: string): Result<void, AerisarError> {
-  const normalized = path.resolve(targetPath).replace(/\\/g, '/').toLowerCase();
-  if (
-    normalized.includes('/appdata/local/discord') ||
-    normalized.includes('/appdata/roaming/discord') ||
-    normalized.includes('/discordcanary') ||
-    normalized.includes('/discordptb') ||
-    normalized.includes('/discorddevelopment') ||
-    normalized.includes('/.config/discord') ||
-    normalized.includes('/usr/share/discord') ||
-    normalized.includes('/opt/discord') ||
-    normalized.includes('com.discordapp.discord') ||
-    /\/applications\/discord(?:\s+(?:ptb|canary|development))?\.app(?:\/|$)/.test(normalized) ||
-    /\/discord(?:canary|ptb|development)?\/app-\d+\.\d+\.\d+(?:\/|$)/.test(normalized) ||
-    /\/app-\d+\.\d+\.\d+\/resources(?:\/|$)/.test(normalized)
-  ) {
-    return err(
-      createAerisarError(
-        'PATH_TRAVERSAL_REJECTED',
-        'Refusing to package directly into a live Discord installation directory',
-      ),
-    );
-  }
-  return ok(undefined);
-}
-
 async function resolveSafeOutputDirectory(
   targetPath: string,
 ): Promise<Result<string, AerisarError>> {
-  const resolvedTarget = path.resolve(targetPath);
-  const directGuard = assertNotLiveDiscordPath(resolvedTarget);
-  if (!directGuard.ok) {
-    return directGuard;
-  }
-
-  // Walk up to the nearest existing ancestor, verify its realpath does not alias a live
-  // Discord installation, and reject a symlink directly at the output target or inside it.
-  try {
-    const targetStat = await fs.lstat(resolvedTarget);
-    if (targetStat.isSymbolicLink()) {
-      return err(
-        createAerisarError('PATH_TRAVERSAL_REJECTED', 'Refusing symlinked ASAR output directory'),
-      );
-    }
-  } catch (cause: unknown) {
-    const code =
-      typeof cause === 'object' && cause !== null && 'code' in cause
-        ? String((cause as { code: unknown }).code)
-        : '';
-    if (code !== 'ENOENT') {
-      return err(createAerisarError('IO_FAILED', 'Failed to inspect ASAR output path', { cause }));
-    }
-  }
-
-  const parsedRoot = path.parse(resolvedTarget).root;
-  let cursor = resolvedTarget;
-  const trailingMissing: string[] = [];
-  while (cursor !== parsedRoot) {
-    try {
-      await fs.lstat(cursor);
-      break;
-    } catch (cause: unknown) {
-      const code =
-        typeof cause === 'object' && cause !== null && 'code' in cause
-          ? String((cause as { code: unknown }).code)
-          : '';
-      if (code !== 'ENOENT') {
-        return err(
-          createAerisarError('IO_FAILED', 'Failed to inspect ASAR output ancestor', { cause }),
-        );
-      }
-      trailingMissing.unshift(path.basename(cursor));
-      cursor = path.dirname(cursor);
-    }
-  }
-
-  const realAncestorRes = await tryCatchAsync(
-    () => fs.realpath(cursor),
-    (cause) =>
-      createAerisarError('IO_FAILED', 'Failed to resolve ASAR output directory', { cause }),
-  );
-  if (!realAncestorRes.ok) {
-    return realAncestorRes;
-  }
-
-  const canonicalTarget =
-    trailingMissing.length > 0
-      ? path.join(realAncestorRes.value, ...trailingMissing)
-      : realAncestorRes.value;
-  const canonicalGuard = assertNotLiveDiscordPath(canonicalTarget);
-  if (!canonicalGuard.ok) {
-    return canonicalGuard;
-  }
-
-  for (const file of ['app.asar', 'app.asar.tmp', 'manifest.json', 'SHA256SUMS.txt']) {
-    const artifactPath = path.join(canonicalTarget, file);
-    try {
-      const st = await fs.lstat(artifactPath);
-      if (st.isSymbolicLink()) {
-        return err(
-          createAerisarError(
-            'PATH_TRAVERSAL_REJECTED',
-            `Refusing symlinked output artifact "${file}"`,
-            { metadata: { file } },
-          ),
-        );
-      }
-    } catch (cause: unknown) {
-      const code =
-        typeof cause === 'object' && cause !== null && 'code' in cause
-          ? String((cause as { code: unknown }).code)
-          : '';
-      if (code !== 'ENOENT') {
-        return err(
-          createAerisarError('IO_FAILED', `Failed to inspect output artifact "${file}"`, {
-            cause,
-          }),
-        );
-      }
-    }
-  }
-
-  return ok(canonicalTarget);
+  return resolveSafeDirectoryPath(targetPath, {
+    forbidLiveDiscord: true,
+    checkExistingFiles: ['app.asar', 'app.asar.tmp', 'manifest.json', 'SHA256SUMS.txt'],
+  });
 }
 
 export function validateAsarArchiveEntryPath(archiveEntry: string): Result<string, AerisarError> {
