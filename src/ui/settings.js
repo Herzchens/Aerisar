@@ -214,7 +214,7 @@ function takeSample() {
   });
 }
 
-const known = (value) => (value === null ? 'unavailable' : value ? 'yes' : 'no');
+const known = (value) => (value === null ? 'not reported' : value ? 'yes' : 'no');
 
 const views = {
   Overview: () => [

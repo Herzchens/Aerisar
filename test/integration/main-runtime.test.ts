@@ -102,6 +102,26 @@ describe('Main process runtime on isolated fixtures', () => {
     }
   });
 
+  it('reports GPU features only once Chromium has published them', async (t) => {
+    let compositing = 'disabled_software';
+    const run = await bootFixture(t, {
+      stock: true,
+      gpuStatus: () => ({ gpu_compositing: compositing }),
+    });
+    const read = () =>
+      (invoke(run, 'snapshot') as { capabilities: Record<string, unknown> }).capabilities;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(read()['gpuHardwareAccelerated'], null);
+    compositing = 'enabled';
+    for (const [name, listener] of run.appListeners) {
+      if (name === 'gpu-info-update') {
+        (listener as () => void)();
+      }
+    }
+    assert.equal(read()['gpuHardwareAccelerated'], true);
+    assert.equal(read()['webgl2Available'], null);
+  });
+
   it('offers an explicit way out of latched crash-loop Safe Mode', async (t) => {
     const now = Date.now();
     const run = await bootFixture(t, {

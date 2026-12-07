@@ -200,18 +200,23 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
           });
         }
       }
-      const gpu = app.getGPUFeatureStatus?.() as Record<string, string> | undefined;
-      if (gpu !== undefined) {
-        capabilities = {
-          ...capabilities,
-          gpuHardwareAccelerated: gpu['gpu_compositing']?.startsWith('enabled') ?? null,
-          webgl2Available: gpu['webgl2']?.startsWith('enabled') ?? null,
-        };
-      }
     })
     .catch((cause: unknown) => {
       logger.error('bootstrap', 'Aerisar ready-time integration failed', { cause });
     });
+
+  // Before Chromium publishes this, the status reads as software rendering.
+  app.on('gpu-info-update', () => {
+    const gpu = app.getGPUFeatureStatus?.() as Record<string, string> | undefined;
+    if (gpu !== undefined) {
+      capabilities = {
+        ...capabilities,
+        gpuHardwareAccelerated: gpu['gpu_compositing']?.startsWith('enabled') ?? null,
+        // Absent from Electron 44, so it stays unknown there rather than being inferred.
+        webgl2Available: gpu['webgl2']?.startsWith('enabled') ?? null,
+      };
+    }
+  });
 
   // Observe-only governor: it classifies activity and never defers client work.
   const governor = new ResourceGovernor(5000, Number.MAX_SAFE_INTEGER);
