@@ -24,7 +24,8 @@ in the manifest is broad and is not evidence of testing across that range.
 | Three incomplete startups within 120 s    | Latched Safe Mode until reset by the user              |
 | Invalid or corrupt configuration          | Stock defaults                                         |
 | Configuration path rejected               | Safe Mode with defaults                                |
-| Unreadable Discord `settings.json`        | Left untouched                                         |
+| Unreadable Discord `settings.json`        | Left untouched; failed restoration is reported         |
+| Unknown release channel                   | Safe Mode; no settings file is touched                 |
 | Patch fingerprint mismatch or CSP refusal | Original module runs                                   |
 | Install interrupted or verification fails | Roll back, or `recover`                                |
 | Discord host update                       | New version runs without Aerisar                       |

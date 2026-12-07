@@ -14,7 +14,8 @@ Behind Vencord, Aerisar sits in `_app.asar`, which Vencord loads as stock.
 - No `webRequest` hook and no write to other host versions.
 - `rollback.ts`: records Electron registrations; if initialization fails they are removed before
   `ready` and Aerisar's Quick Start key is withdrawn. A failed launch still counts toward the
-  crash-loop guard.
+  crash-loop guard. A failed undo step does not stop the others or delegation.
+- Quick Start ownership records the exact settings file that was written.
 - `ui.ts`: wraps `Menu.buildFromTemplate` for the tray; IPC is accepted only from its own windows
   at the exact packaged page URL, top frame.
 

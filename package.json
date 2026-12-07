@@ -22,6 +22,7 @@
     "build": "node scripts/build.mjs",
     "package:fixture": "node scripts/package-asar.mjs",
     "verify:hygiene": "node scripts/verify-hygiene.mjs",
+    "test:electron": "node test/electron/run.mjs",
     "test": "node --test \"test/**/*.test.ts\"",
     "test:unit": "node --test \"test/unit/**/*.test.ts\"",
     "test:integration": "node --test \"test/integration/**/*.test.ts\"",
