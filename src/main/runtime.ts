@@ -19,7 +19,7 @@ import { createPhase1BuiltinTweaks } from '../registry/builtin-tweaks.ts';
 import { TweakRegistry } from '../registry/registry.ts';
 import { SettingsController } from '../settings/controller.ts';
 import type { ElectronApi, IpcEventLike, WindowLike } from './electron-api.ts';
-import { applyStartupMode, locateHost, type StartupOutcome } from './startup.ts';
+import { applyStartupMode, locateHost, readBuildInfo, type StartupOutcome } from './startup.ts';
 
 const DISCORD_ORIGIN = /^https:\/\/(?:(?:ptb|canary)\.)?discord\.com\//;
 
@@ -82,10 +82,14 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
   const resourcesDir = path.dirname(archiveRoot);
   const appData = app.getPath('appData');
   const host = locateHost({ resourcesDir, appData, env: options.env });
-  const { hostVersion, stateDir } = host;
+  const hostVersion = readBuildInfo(resourcesDir).version;
+  const stateDir = host?.stateDir ?? path.join(appData, 'Aerisar', 'unknown');
   const combined = path.basename(archiveRoot) === '_app.asar';
 
   const safeModeReasons: string[] = [];
+  if (host === null) {
+    safeModeReasons.push('Release channel unknown');
+  }
   if (options.argv.includes('--aerisar-safe-mode')) {
     safeModeReasons.push('Started with --aerisar-safe-mode');
   }
@@ -256,6 +260,10 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
     capabilities: () => capabilities,
     status: () => ({ safeModeReasons, startup, privacy, opt001: patchStatus }),
     applyStartup: () => {
+      // Without a known channel there is no settings file we may claim to own.
+      if (host === null) {
+        return;
+      }
       try {
         startup = applyStartupMode({
           mode: safeMode ? 'standard' : config.startupMode,

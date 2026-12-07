@@ -28,8 +28,9 @@ export function boot(
     return false;
   }
 
-  const tracked = trackElectron(electron);
+  let tracked: { electron: ElectronApi; dispose: () => void } | null = null;
   try {
+    tracked = trackElectron(electron);
     // Keeps app.name, and everything derived from it, identical to stock. The resolver
     // only accepts a stock archive whose package name is "discord".
     electron.app.setName('discord');
@@ -58,18 +59,29 @@ export function boot(
   return delegated.ok;
 }
 
+function incomplete(what: string): void {
+  process.stderr.write(`[Aerisar] cleanup incomplete: ${what}\n`);
+}
+
 // Removes the hooks installed so far and withdraws Aerisar's own Quick Start setting.
-function disable(tracked: { dispose: () => void }, options: RuntimeOptions): void {
+// Each part runs regardless of the other, and neither may stop delegation.
+function disable(tracked: { dispose: () => void } | null, options: RuntimeOptions): void {
   try {
-    tracked.dispose();
+    tracked?.dispose();
+  } catch (cause: unknown) {
+    incomplete(String(cause));
+  }
+  try {
     const host = locateHost({
       resourcesDir: path.dirname(options.archiveRoot),
       appData: options.electron.app.getPath('appData'),
       env: options.env,
     });
-    applyStartupMode({ mode: 'standard', ...host });
+    if (host !== null && applyStartupMode({ mode: 'standard', ...host }) === 'restore-failed') {
+      incomplete('Quick Start setting was not restored');
+    }
   } catch (cause: unknown) {
-    process.stderr.write(`[Aerisar] cleanup incomplete: ${String(cause)}\n`);
+    incomplete(String(cause));
   }
 }
 

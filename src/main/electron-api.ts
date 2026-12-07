@@ -37,12 +37,17 @@ export interface MenuTemplateItem {
   click?: () => void;
 }
 
+/** What Aerisar needs from `app.whenReady()`; a native promise satisfies it. */
+export interface ReadyLike {
+  then(onReady: (value: unknown) => unknown): Promise<unknown>;
+}
+
 export interface ElectronApi {
   readonly app: {
     getPath(name: string): string;
     setName(name: string): void;
     setAppPath?(appPath: string): void;
-    whenReady(): Promise<unknown>;
+    whenReady(): ReadyLike;
     on(event: string, listener: (...args: never[]) => void): void;
     removeListener(event: string, listener: (...args: never[]) => void): void;
     getAppMetrics?(): readonly {

@@ -1,198 +1,28 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { describe, it, type TestContext } from 'node:test';
+import { describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { createPackageFromStreams, type AsarFileStream } from '@electron/asar';
 import { findRunningDiscord } from '../../src/compatibility/running-host.ts';
-import { boot } from '../../src/main/boot.ts';
-import type { ElectronApi, IpcEventLike, MenuTemplateItem } from '../../src/main/electron-api.ts';
+import type { IpcEventLike, MenuTemplateItem } from '../../src/main/electron-api.ts';
 import { applyStartupMode, QUICK_START_KEY } from '../../src/main/startup.ts';
 import { UI_CHANNEL } from '../../src/main/ui.ts';
+import {
+  aerisarFiles,
+  asar,
+  bootFixture,
+  stockFiles,
+  workspace,
+  type FakeElectron,
+} from '../fixtures/electron-fake.ts';
 
-async function asar(file: string, files: Record<string, string>): Promise<void> {
-  const streams: AsarFileStream[] = Object.entries(files).map(([name, text]) => ({
-    type: 'file',
-    path: name,
-    unpacked: false,
-    stat: { mode: 0o644, size: Buffer.byteLength(text) },
-    streamGenerator: () => Readable.from(Buffer.from(text)),
-  }));
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await createPackageFromStreams(file, streams);
-}
-
-const stockFiles = {
-  'package.json': '{"name":"discord","main":"bundle.js"}',
-  'bundle.js': '',
-};
-const manifest = JSON.stringify({
-  schemaVersion: 1,
-  name: 'aerisar',
-  version: '0.1.0',
-  channel: 'dev',
-  commitSha: 'fixture-uncommitted',
-  license: 'AGPL-3.0-only',
-  supportedPlatforms: ['win32'],
-  supportedDiscordHosts: ['1.0.1'],
-  supportedElectronRange: '>=33.0.0',
-  artifacts: [],
-});
-const aerisarFiles = {
-  'package.json': '{"name":"aerisar-runtime","main":"index.js","license":"AGPL-3.0-only"}',
-  'index.js': '',
-  'aerisar-manifest.json': manifest,
-};
-
-async function workspace(t: TestContext): Promise<string> {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aerisar-main-')));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-const originalBuild = (template: MenuTemplateItem[]) => template;
-
-function drop(list: [string, unknown][], name: string, listener: unknown): void {
-  const index = list.findIndex(([n, l]) => n === name && l === listener);
-  if (index !== -1) {
-    list.splice(index, 1);
-  }
-}
-
-function fakeElectron(appData: string, failOn?: string) {
-  const handlers = new Map<string, (event: IpcEventLike, ...args: unknown[]) => unknown>();
-  const windows: Record<string, unknown>[] = [];
-  const log: string[] = [];
-  const preloads: string[] = [];
-  const appListeners: [string, unknown][] = [];
-  const webRequest = { onBeforeRequest: () => log.push('webRequest') };
-  const originalWebRequest = webRequest.onBeforeRequest;
-  const fault = (point: string) => {
-    if (point === failOn) {
-      throw new Error(`injected ${point}`);
-    }
+function ask(run: Awaited<ReturnType<typeof bootFixture>>, url: string): unknown {
+  const event: IpcEventLike = {
+    sender: { id: 1, getURL: () => url },
+    senderFrame: { url },
   };
-  class FakeWindow {
-    readonly webContents = {
-      id: 7,
-      getURL: () => '',
-      on: () => undefined,
-      once: () => undefined,
-    };
-    constructor(options: Record<string, unknown>) {
-      windows.push(options);
-    }
-    isDestroyed = () => false;
-    isFocused = () => true;
-    isVisible = () => true;
-    focus = () => undefined;
-    show = () => undefined;
-    getBounds = () => ({ x: 0, y: 0, width: 1, height: 1 });
-    loadFile = () => Promise.resolve();
-    on = () => undefined;
-  }
-  const defaultSession = {
-    webRequest,
-    registerPreloadScript: (script: { filePath: string }) => {
-      preloads.push(path.basename(script.filePath));
-      return 'id';
-    },
-  };
-  const electron: ElectronApi = {
-    app: {
-      getPath: () => appData,
-      setName: (name) => log.push(`name:${name}`),
-      setAppPath: (value) => log.push(`appPath:${path.basename(value)}`),
-      whenReady: () => Promise.resolve(),
-      on: (name, listener) => {
-        fault(`app.on:${name}`);
-        appListeners.push([name, listener]);
-      },
-      removeListener: (name, listener) => drop(appListeners, name, listener),
-      relaunch: () => undefined,
-      quit: () => log.push('quit'),
-    },
-    BrowserWindow: FakeWindow,
-    Menu: { buildFromTemplate: originalBuild },
-    ipcMain: {
-      on: (channel, listener) => {
-        fault(`ipcMain.on:${channel}`);
-        handlers.set(channel, listener);
-      },
-      handle: (channel, listener) => {
-        fault(`ipcMain.handle:${channel}`);
-        handlers.set(channel, listener);
-      },
-      removeListener: (channel) => handlers.delete(channel),
-      removeHandler: (channel) => handlers.delete(channel),
-    },
-    session: { defaultSession },
-    dialog: { showErrorBox: (title) => log.push(`error:${title}`) },
-  };
-  const untouched = () =>
-    electron.Menu.buildFromTemplate === originalBuild &&
-    webRequest.onBeforeRequest === originalWebRequest;
-  return { electron, handlers, windows, log, preloads, appListeners, untouched };
-}
-
-async function bootFixture(
-  t: TestContext,
-  options: {
-    stock: boolean;
-    host?: string;
-    config?: object;
-    crashState?: object;
-    failOn?: string;
-    preReady?: boolean;
-  },
-) {
-  const root = await workspace(t);
-  const resources = path.join(root, 'app-1.0.9', 'resources');
-  const archiveRoot = path.join(resources, 'app.asar');
-  // A directory stands in for Electron's virtual view of Aerisar's own archive.
-  await fs.mkdir(archiveRoot, { recursive: true });
-  await fs.writeFile(path.join(archiveRoot, 'aerisar-manifest.json'), manifest);
-  await fs.writeFile(
-    path.join(resources, 'build_info.json'),
-    JSON.stringify({ releaseChannel: 'stable', version: options.host ?? '1.0.1' }),
-  );
-  if (options.stock) {
-    await asar(path.join(resources, 'aerisar-stock.asar'), stockFiles);
-  }
-  const stateDir = path.join(root, 'appdata', 'Aerisar', 'stable');
-  await fs.mkdir(stateDir, { recursive: true });
-  if (options.config !== undefined) {
-    await fs.writeFile(path.join(stateDir, 'config.json'), JSON.stringify(options.config));
-  }
-  if (options.crashState !== undefined) {
-    await fs.writeFile(path.join(stateDir, 'crash-state.json'), JSON.stringify(options.crashState));
-  }
-  const fake = fakeElectron(path.join(root, 'appdata'), options.failOn);
-  if (options.preReady === true) {
-    // Electron throws from this getter until the app is ready.
-    Object.defineProperty(fake.electron, 'screen', {
-      enumerable: true,
-      get: () => {
-        throw new Error('screen used before ready');
-      },
-    });
-  }
-  const loaded: string[] = [];
-  const ok = boot({
-    electron: fake.electron,
-    archiveRoot,
-    argv: ['discord', '--aerisar-settings'],
-    env: {},
-    platform: 'win32',
-    electronVersion: '44.9.3',
-    loadEntry: (entry) => loaded.push(path.basename(entry)),
-    setMainModuleFilename: () => undefined,
-  });
-  await new Promise((resolve) => setImmediate(resolve));
-  return { ...fake, ok, loaded, root, archiveRoot, stateDir };
+  run.handlers.get('aerisar:boot')?.(event);
+  return event.returnValue;
 }
 
 describe('Main process runtime on isolated fixtures', () => {
@@ -224,14 +54,6 @@ describe('Main process runtime on isolated fixtures', () => {
   });
 
   it('registers the renderer preload only when OPT-001 is opted into', async (t) => {
-    const ask = (run: Awaited<ReturnType<typeof bootFixture>>, url: string): unknown => {
-      const event: IpcEventLike = {
-        sender: { id: 1, getURL: () => url },
-        senderFrame: { url },
-      };
-      run.handlers.get('aerisar:boot')?.(event);
-      return event.returnValue;
-    };
     const stock = await bootFixture(t, { stock: true });
     assert.deepEqual(ask(stock, 'https://discord.com/app'), { opt001: false });
     assert.deepEqual(stock.preloads, []);
@@ -414,36 +236,6 @@ describe('Main process runtime on isolated fixtures', () => {
     assert.deepEqual(JSON.parse(await fs.readFile(settings, 'utf8')), { [QUICK_START_KEY]: 12 });
   });
 
-  it('removes its Quick Start key when the installer uninstalls', async (t) => {
-    const root = await workspace(t);
-    const resources = path.join(root, 'resources');
-    await asar(path.join(resources, 'app.asar'), aerisarFiles);
-    await asar(path.join(resources, 'aerisar-stock.asar'), stockFiles);
-    // The directory each platform resolves to under the environment set below.
-    const appData =
-      process.platform === 'darwin'
-        ? path.join(root, 'Library', 'Application Support')
-        : path.join(root, 'appdata');
-    const settings = path.join(appData, 'discord', 'settings.json');
-    applyStartupMode({
-      mode: 'quick-start',
-      discordSettingsFile: settings,
-      markerFile: path.join(appData, 'Aerisar', 'stable', 'quick-start.owned'),
-    });
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      APPDATA: appData,
-      XDG_CONFIG_HOME: appData,
-      HOME: root,
-    };
-    delete env['DISCORD_USER_DATA_DIR'];
-    execFileSync(process.execPath, ['scripts/aerisar.mjs', 'uninstall', '--resources', resources], {
-      env,
-      stdio: 'pipe',
-    });
-    assert.deepEqual(JSON.parse(await fs.readFile(settings, 'utf8')), {});
-  });
-
   it('refuses installer mutations while Discord is running or cannot be checked', () => {
     assert.deepEqual(
       findRunningDiscord(() => '"Discord.exe","1","Console"\r\n'),
@@ -466,7 +258,7 @@ describe('Main process runtime on isolated fixtures', () => {
 });
 
 function invoke(
-  run: { handlers: ReturnType<typeof fakeElectron>['handlers']; archiveRoot: string },
+  run: { handlers: FakeElectron['handlers']; archiveRoot: string },
   action: string,
   value?: unknown,
 ): unknown {

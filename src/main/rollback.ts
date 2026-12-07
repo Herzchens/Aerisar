@@ -31,9 +31,13 @@ export function trackElectron(real: ElectronApi): { electron: ElectronApi; dispo
       ...(real.app.getGPUFeatureStatus === undefined
         ? {}
         : { getGPUFeatureStatus: () => real.app.getGPUFeatureStatus?.() ?? {} }),
-      // Continuations registered before a disposal must never run.
-      whenReady: () =>
-        real.app.whenReady().then((value) => (disposed ? new Promise(() => {}) : value)),
+      // Guards the callback in place: an extra promise step would let callbacks stock adds
+      // to the same pending `ready` run first. Callbacks never run after a disposal.
+      whenReady: () => ({
+        // oxlint-disable-next-line unicorn/no-thenable -- a promise here would reorder callbacks
+        then: (onReady) =>
+          real.app.whenReady().then((value) => (disposed ? undefined : onReady(value))),
+      }),
       on: (event, listener) => {
         real.app.on(event, listener);
         undo.push(() => real.app.removeListener(event, listener));
@@ -60,9 +64,19 @@ export function trackElectron(real: ElectronApi): { electron: ElectronApi; dispo
     electron,
     dispose: () => {
       disposed = true;
-      real.Menu.buildFromTemplate = build;
-      for (const step of undo.toReversed()) {
-        step();
+      const failures: unknown[] = [];
+      for (const step of [
+        () => Object.assign(real.Menu, { buildFromTemplate: build }),
+        ...undo.toReversed(),
+      ]) {
+        try {
+          step();
+        } catch (cause: unknown) {
+          failures.push(cause);
+        }
+      }
+      if (failures.length > 0) {
+        throw new AggregateError(failures, `${failures.length} hook(s) could not be removed`);
       }
     },
   };

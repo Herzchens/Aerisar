@@ -13,7 +13,8 @@ export type StartupOutcome =
   | 'quick-start'
   | 'user-managed'
   | 'skip-updater-blocked'
-  | 'settings-unreadable';
+  | 'settings-unreadable'
+  | 'restore-failed';
 
 export interface HostLocation {
   readonly channel: string;
@@ -23,28 +24,41 @@ export interface HostLocation {
   readonly markerFile: string;
 }
 
-/** Where the host keeps its settings, shared by the runtime and the installer. */
+const CHANNELS = new Set(['stable', 'ptb', 'canary', 'development']);
+
+export function readBuildInfo(resourcesDir: string): {
+  channel: string | null;
+  version: string | null;
+} {
+  let info: { releaseChannel?: unknown; version?: unknown } = {};
+  try {
+    const file = path.join(resourcesDir, 'build_info.json');
+    info = (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof info | null) ?? {};
+  } catch {
+    // An unidentified host: both values stay null.
+  }
+  const channel = info.releaseChannel;
+  return {
+    channel: typeof channel === 'string' && CHANNELS.has(channel) ? channel : null,
+    version: typeof info.version === 'string' ? info.version : null,
+  };
+}
+
+/** Where the host keeps its settings. Null when the channel is unknown: never guess it. */
 export function locateHost(options: {
   readonly resourcesDir: string;
   readonly appData: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-}): HostLocation {
-  let info: { releaseChannel?: unknown; version?: unknown } = {};
-  try {
-    const file = path.join(options.resourcesDir, 'build_info.json');
-    info = (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof info | null) ?? {};
-  } catch {
-    // Unknown host: the stable defaults below apply and the runtime enters Safe Mode.
+}): HostLocation | null {
+  const { channel, version } = readBuildInfo(options.resourcesDir);
+  if (channel === null) {
+    return null;
   }
-  const channel =
-    typeof info.releaseChannel === 'string' && /^[a-z]+$/.test(info.releaseChannel)
-      ? info.releaseChannel
-      : 'stable';
   const settingsRoot = options.env['DISCORD_USER_DATA_DIR'] ?? options.appData;
   const stateDir = path.join(options.appData, 'Aerisar', channel);
   return {
     channel,
-    hostVersion: typeof info.version === 'string' ? info.version : null,
+    hostVersion: version,
     discordSettingsFile: path.join(
       settingsRoot,
       `discord${channel === 'stable' ? '' : channel}`,
@@ -61,44 +75,74 @@ function writeAtomic(file: string, value: unknown): void {
   fs.renameSync(temp, file);
 }
 
+/** The settings file the marker says Aerisar wrote, or null when it owns nothing. */
+export function readOwnedTarget(markerFile: string): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(markerFile, 'utf8')) as { target?: unknown } | null;
+    return typeof parsed?.target === 'string' && path.isAbsolute(parsed.target)
+      ? parsed.target
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null when the file exists but cannot be understood; it is then never overwritten. */
+function readSettings(file: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch (cause: unknown) {
+    return (cause as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;
+  }
+}
+
+// Removes the key from the file the marker names. The marker survives any failure.
+function restoreOwned(markerFile: string, target: string): boolean {
+  try {
+    const settings = readSettings(target);
+    if (settings === null) {
+      return false;
+    }
+    if (settings[QUICK_START_KEY] === QUICK_START_DEADLINE_MS) {
+      delete settings[QUICK_START_KEY];
+      writeAtomic(target, settings);
+    }
+    fs.rmSync(markerFile, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function applyStartupMode(options: {
   readonly mode: StartupMode;
   readonly discordSettingsFile: string;
   readonly markerFile: string;
 }): StartupOutcome {
-  const { mode, discordSettingsFile, markerFile } = options;
+  const { mode, markerFile } = options;
+  const file = path.resolve(options.discordSettingsFile);
   const wanted = mode === 'quick-start';
-  const owned = fs.existsSync(markerFile);
-  const idle: StartupOutcome = mode === 'skip-updater' ? 'skip-updater-blocked' : 'standard';
-  if (!wanted && !owned) {
-    return idle;
-  }
+  let target = readOwnedTarget(markerFile);
 
-  let settings: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(discordSettingsFile, 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return 'settings-unreadable';
+  if (target !== null && (!wanted || target !== file)) {
+    if (!restoreOwned(markerFile, target)) {
+      return 'restore-failed';
     }
-    settings = parsed as Record<string, unknown>;
-  } catch (cause: unknown) {
-    // Never overwrite a settings file we cannot read.
-    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') {
-      return 'settings-unreadable';
-    }
+    target = null;
   }
-
   if (!wanted) {
-    if (settings[QUICK_START_KEY] === QUICK_START_DEADLINE_MS) {
-      delete settings[QUICK_START_KEY];
-      writeAtomic(discordSettingsFile, settings);
-    }
-    fs.rmSync(markerFile, { force: true });
-    return idle;
+    return mode === 'skip-updater' ? 'skip-updater-blocked' : 'standard';
   }
 
+  const settings = readSettings(file);
+  if (settings === null) {
+    return 'settings-unreadable';
+  }
   if (QUICK_START_KEY in settings) {
-    if (!owned) {
+    if (target === null) {
       return 'user-managed';
     }
     if (settings[QUICK_START_KEY] !== QUICK_START_DEADLINE_MS) {
@@ -107,9 +151,9 @@ export function applyStartupMode(options: {
       return 'user-managed';
     }
   }
-  fs.mkdirSync(path.dirname(discordSettingsFile), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.mkdirSync(path.dirname(markerFile), { recursive: true });
-  fs.writeFileSync(markerFile, QUICK_START_KEY, 'utf8');
-  writeAtomic(discordSettingsFile, { ...settings, [QUICK_START_KEY]: QUICK_START_DEADLINE_MS });
+  fs.writeFileSync(markerFile, JSON.stringify({ target: file }), 'utf8');
+  writeAtomic(file, { ...settings, [QUICK_START_KEY]: QUICK_START_DEADLINE_MS });
   return 'quick-start';
 }
