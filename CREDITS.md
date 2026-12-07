@@ -6,7 +6,7 @@ Aerisar is developed and maintained by **Itztli Herzchen (Herzchens)** under the
 
 - **[OpenAsar](https://github.com/GooseMod/OpenAsar)**: Architectural inspiration for `app.asar`-based performance, startup, and reliability work targeting the official Discord Desktop client, along with community forks and upstream bug reports that documented real-world GPU, updater, and cross-platform edge cases.
 - **[GooseMod](https://github.com/GooseMod)**: Earlier open-source Discord Desktop client modification research and tooling patterns.
-- **[Vencord](https://github.com/Vendicated/Vencord)** (GPL-3.0-or-later): Prior art for coexistence, update persistence, tray and webpack interception techniques. No source code is included.
+- **[Vencord](https://github.com/Vendicated/Vencord)** (GPL-3.0-or-later): Prior art for coexistence, tray and webpack interception techniques. No source code is included.
 - **Contributors**: Researchers, testers, and reviewers contributing bug reproductions, diagnostics analysis, and code review.
 
 ## Core Build and Verification Tooling

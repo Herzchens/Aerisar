@@ -8,7 +8,8 @@ node scripts/bench/nowplaying.mjs
 ```
 
 It runs the synthetic fixture by default, or a locally extracted factory given as an argument.
-Extracted client code is never committed.
+The fixture is written independently except for the statements the patcher must match, which
+mirror the client's structure. Extracted client files are never committed.
 
 These are Node microbenchmarks. They say nothing about frame time, CPU use, memory or latency in a
 running client, and results are noisy. A performance claim requires repeated A/B sessions on the

@@ -13,7 +13,7 @@ The artifact, `manifest.json` and `SHA256SUMS.txt` are written to `dist/release/
 
 ## Install
 
-Quit Discord completely, including the tray icon. The installer does not stop it for you.
+Quit Discord completely, including the tray icon. With `--allow-live` the installer refuses while a Discord process is running; it does not stop it for you.
 Replace `<version>` with the installed host directory, then inspect before changing anything:
 
 ```powershell
@@ -48,8 +48,8 @@ node scripts/aerisar.mjs recover --resources "$env:LOCALAPPDATA\Discord\app-<ver
 
 Manual fallback: copy `aerisar-stock.asar` over the replaced archive, or reinstall Discord.
 
-If Quick Start was enabled, switch it to Standard and restart once before uninstalling. Otherwise
-remove `DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS` from Discord's `settings.json`.
+Uninstall removes the Quick Start key if Aerisar still owns it. Manual restoration does not: remove
+`DESKTOP_TTI_UPDATE_CHECK_DEADLINE_MS` from Discord's `settings.json`.
 
 ## Using it
 

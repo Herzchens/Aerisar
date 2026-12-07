@@ -37,7 +37,7 @@ Aerisar is architecturally inspired by and acknowledges the work of:
 - GooseMod (https://github.com/GooseMod) for ecosystem research and tooling
   insights around Discord Desktop bootstrap and runtime behavior.
 - Vencord (https://github.com/Vendicated/Vencord, GPL-3.0-or-later), whose documented behavior informed
-  coexistence, update persistence, tray and webpack interception design. No
+  coexistence, tray and webpack interception design. No
   Vencord source code is included.
 - Open-source contributors whose engineering, testing, and issue reports inform
   safe compatibility practices.

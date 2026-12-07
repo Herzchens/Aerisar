@@ -266,14 +266,22 @@ export function installSettingsUi(options: {
     ],
   });
 
-  // Discord's tray menu is the template whose last item quits. Vencord uses the same hook.
+  // Discord's tray menu (host 1.0.9271) starts with a disabled application-name header and
+  // ends with quit. Other menus pass through; the caller's template is never modified.
   const build = electron.Menu.buildFromTemplate;
   electron.Menu.buildFromTemplate = function (this: unknown, template: MenuTemplateItem[]) {
-    if (template.at(-1)?.role === 'quit' && !template.some((item) => item.id === 'aerisar')) {
-      const separator = template.findIndex((item) => item.type === 'separator');
-      template.splice(separator === -1 ? template.length - 1 : separator, 0, trayItem());
+    const header = template[0];
+    const isTray =
+      header?.enabled === false &&
+      (header.label ?? '').startsWith('Discord') &&
+      template.at(-1)?.role === 'quit' &&
+      !template.some((item) => item.id === 'aerisar');
+    if (!isTray) {
+      return build.call(this, template);
     }
-    return build.call(this, template);
+    const separator = template.findIndex((item) => item.type === 'separator');
+    const at = separator === -1 ? template.length - 1 : separator;
+    return build.call(this, template.toSpliced(at, 0, trayItem()));
   };
 
   const requested = (argv: readonly string[]): void => {

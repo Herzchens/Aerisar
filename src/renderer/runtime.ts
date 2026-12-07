@@ -11,7 +11,8 @@ export type RendererPatchState =
   | 'applied'
   | 'fingerprint-mismatch'
   | 'ambiguous'
-  | 'compile-blocked';
+  | 'compile-blocked'
+  | 'module-not-found';
 
 export interface RendererStatus {
   opt001: RendererPatchState | 'disabled';
@@ -182,4 +183,15 @@ export function installAerisarRenderer(config: RendererBootConfig): void {
   };
   // oxlint-disable-next-line no-extend-native -- webpack's module table is only observable here
   Object.defineProperty(Function.prototype, 'm', intercept);
+
+  // Every startup bundle has run by `load`; do not leave the hook behind after that.
+  globalThis.addEventListener?.('load', () => {
+    if (status.opt001 !== 'pending') {
+      return;
+    }
+    status.opt001 = 'module-not-found';
+    if (Object.getOwnPropertyDescriptor(Function.prototype, 'm')?.set === intercept.set) {
+      restore();
+    }
+  });
 }

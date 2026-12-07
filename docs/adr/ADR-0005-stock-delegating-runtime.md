@@ -14,7 +14,8 @@ A usable artifact needs a runtime and a way for its owner to install it.
    reimplement the stock bootstrap or updater.
 2. Transaction functions take `allowLiveHost`, default `false`. Only the CLI flag `--allow-live`
    sets it. Release directory and state path guards are unchanged.
-3. Optional behavior hooks stock: webRequest composition, tray template wrapping, one preload.
+3. Optional behavior hooks stock: tray template wrapping and one preload. Aerisar does not hook
+   `webRequest` or modify other host versions.
 4. Settings live in a local window instead of Discord's settings screen.
 
 ## Consequences

@@ -18,12 +18,14 @@ import { RingBufferLogger } from '../logging/logger.ts';
 import { createPhase1BuiltinTweaks } from '../registry/builtin-tweaks.ts';
 import { TweakRegistry } from '../registry/registry.ts';
 import { SettingsController } from '../settings/controller.ts';
-import type { ElectronApi, WindowLike } from './electron-api.ts';
-import { persistToNewerHost } from './persist.ts';
-import { installTelemetryFilter } from './privacy.ts';
-import { applyStartupMode, type StartupOutcome } from './startup.ts';
+import type { ElectronApi, IpcEventLike, WindowLike } from './electron-api.ts';
+import { applyStartupMode, locateHost, type StartupOutcome } from './startup.ts';
 
 const DISCORD_ORIGIN = /^https:\/\/(?:(?:ptb|canary)\.)?discord\.com\//;
+
+function fromDiscordTopFrame(event: IpcEventLike): boolean {
+  return DISCORD_ORIGIN.test(event.senderFrame?.url ?? '') && !event.senderFrame?.parent;
+}
 
 export interface RuntimeOptions {
   readonly electron: ElectronApi;
@@ -38,9 +40,8 @@ export interface RuntimeOptions {
 export interface HostStatus {
   readonly safeModeReasons: readonly string[];
   readonly startup: StartupOutcome;
-  readonly privacy: 'stock' | 'filtering' | 'provided-by-vencord';
+  readonly privacy: 'stock' | 'unavailable' | 'provided-by-vencord';
   readonly opt001: string;
-  readonly persistence: string;
 }
 
 export interface AerisarRuntime {
@@ -50,6 +51,8 @@ export interface AerisarRuntime {
   readonly controller: SettingsController;
   readonly capabilities: () => RuntimeCapabilities;
   readonly status: () => HostStatus;
+  /** Writes Discord's settings, so the caller runs it only after every hook is in place. */
+  readonly applyStartup: () => void;
   readonly governor: () => { state: WorkloadState; reason: string };
   readonly collectDiagnostics: () => Promise<unknown>;
   readonly exportDiagnostics: () => string;
@@ -77,13 +80,9 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
   const { app } = electron;
   const logger = new RingBufferLogger({ capacity: 256, minLevel: 'info' });
   const resourcesDir = path.dirname(archiveRoot);
-  const buildInfo = readJson(path.join(resourcesDir, 'build_info.json'));
-  const rawChannel = buildInfo['releaseChannel'];
-  const channel =
-    typeof rawChannel === 'string' && /^[a-z]+$/.test(rawChannel) ? rawChannel : 'stable';
-  const hostVersion = typeof buildInfo['version'] === 'string' ? buildInfo['version'] : null;
   const appData = app.getPath('appData');
-  const stateDir = path.join(appData, 'Aerisar', channel);
+  const host = locateHost({ resourcesDir, appData, env: options.env });
+  const { hostVersion, stateDir } = host;
   const combined = path.basename(archiveRoot) === '_app.asar';
 
   const safeModeReasons: string[] = [];
@@ -151,40 +150,20 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
   const boot = coordinator.start();
   const opt001 = !safeMode && boot.activeIds.includes('OPT-001');
 
-  // Startup mode is applied before delegation because the splash reads it on load.
-  const settingsRoot = options.env['DISCORD_USER_DATA_DIR'] ?? appData;
-  let startup: StartupOutcome = 'standard';
-  try {
-    startup = applyStartupMode({
-      mode: safeMode ? 'standard' : config.startupMode,
-      discordSettingsFile: path.join(
-        settingsRoot,
-        `discord${channel === 'stable' ? '' : channel}`,
-        'settings.json',
-      ),
-      markerFile: path.join(stateDir, 'quick-start.owned'),
-    });
-  } catch (cause: unknown) {
-    logger.warn('startup', 'Startup mode could not be applied', { cause });
-  }
-
+  // Electron cannot report listeners other code already registered on webRequest, so safe
+  // composition cannot be established and Aerisar does not filter requests itself.
   let privacy: HostStatus['privacy'] = 'stock';
+  if (!safeMode && config.privacyMode !== 'standard') {
+    privacy = combined && vencordBlocksAnalytics(appData) ? 'provided-by-vencord' : 'unavailable';
+  }
+  let startup: StartupOutcome = 'standard';
   let patchStatus = opt001 ? 'awaiting-renderer' : 'disabled';
-  let persistence = 'no host update seen';
-
-  app.on('before-quit', () => {
-    const result = persistToNewerHost({ resourcesDir, selfAsarPath: archiveRoot });
-    if (result.action !== 'none') {
-      persistence = `${result.action}: ${result.reason}`;
-      logger.info('persistence', persistence);
-    }
-  });
 
   electron.ipcMain.on('aerisar:boot', (event) => {
-    event.returnValue = DISCORD_ORIGIN.test(event.sender.getURL()) ? { opt001 } : null;
+    event.returnValue = fromDiscordTopFrame(event) ? { opt001 } : null;
   });
   electron.ipcMain.on('aerisar:patch-status', (event, value) => {
-    if (DISCORD_ORIGIN.test(event.sender.getURL()) && typeof value === 'string') {
+    if (fromDiscordTopFrame(event) && typeof value === 'string') {
       patchStatus = value.slice(0, 32).replace(/[^a-z-]/g, '');
     }
   });
@@ -202,14 +181,6 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
             type: 'frame',
             filePath: path.join(archiveRoot, 'preload.js'),
           });
-        }
-      }
-      if (!safeMode && config.privacyMode !== 'standard') {
-        if (combined && vencordBlocksAnalytics(appData)) {
-          privacy = 'provided-by-vencord';
-        } else {
-          installTelemetryFilter(session.webRequest);
-          privacy = 'filtering';
         }
       }
       const gpu = app.getGPUFeatureStatus?.() as Record<string, string> | undefined;
@@ -283,7 +254,18 @@ export function startAerisar(options: RuntimeOptions): AerisarRuntime {
       protectedActivities: DEFAULT_PROTECTED_ACTIVITIES,
     })),
     capabilities: () => capabilities,
-    status: () => ({ safeModeReasons, startup, privacy, opt001: patchStatus, persistence }),
+    status: () => ({ safeModeReasons, startup, privacy, opt001: patchStatus }),
+    applyStartup: () => {
+      try {
+        startup = applyStartupMode({
+          mode: safeMode ? 'standard' : config.startupMode,
+          discordSettingsFile: host.discordSettingsFile,
+          markerFile: host.markerFile,
+        });
+      } catch (cause: unknown) {
+        logger.warn('startup', 'Startup mode could not be applied', { cause });
+      }
+    },
     governor: () => {
       observe();
       const decision = governor.evaluate(Math.max(Date.now(), lastObserved));

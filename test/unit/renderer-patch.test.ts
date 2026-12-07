@@ -138,4 +138,23 @@ describe('OPT-001 NowPlayingStore batch copy-on-write', () => {
     assert.equal(table['1'], factory);
     assert.equal(vm.runInContext('aerisarStatus.opt001', context), 'compile-blocked');
   });
+
+  it('removes its module-table hook once the page has loaded without a match', () => {
+    const context = vm.createContext({});
+    vm.runInContext(
+      `var loaded; var addEventListener = (type, fn) => { if (type === 'load') loaded = fn; };`,
+      context,
+    );
+    vm.runInContext(`(${installAerisarRenderer.toString()})({ opt001: true })`, context);
+    assert.deepEqual(
+      [
+        ...(vm.runInContext(
+          `loaded?.(); [aerisarStatus.opt001,
+             Object.getOwnPropertyDescriptor(Function.prototype, 'm') === undefined];`,
+          context,
+        ) as unknown[]),
+      ],
+      ['module-not-found', true],
+    );
+  });
 });

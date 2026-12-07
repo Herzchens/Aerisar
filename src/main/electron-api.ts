@@ -26,28 +26,13 @@ export interface IpcEventLike {
   returnValue?: unknown;
 }
 
-export interface BeforeRequestFilter {
-  readonly urls?: readonly string[];
-}
-
-export type BeforeRequestListener = (
-  details: { readonly url: string },
-  callback: (response: { cancel?: boolean; redirectURL?: string }) => void,
-) => void;
-
-export interface WebRequestLike {
-  onBeforeRequest(
-    filter: BeforeRequestFilter | BeforeRequestListener | null,
-    listener?: BeforeRequestListener | null,
-  ): void;
-}
-
 export interface MenuTemplateItem {
   id?: string;
   label?: string;
   role?: string;
   type?: string;
   checked?: boolean;
+  enabled?: boolean;
   submenu?: MenuTemplateItem[];
   click?: () => void;
 }
@@ -59,6 +44,7 @@ export interface ElectronApi {
     setAppPath?(appPath: string): void;
     whenReady(): Promise<unknown>;
     on(event: string, listener: (...args: never[]) => void): void;
+    removeListener(event: string, listener: (...args: never[]) => void): void;
     getAppMetrics?(): readonly {
       pid: number;
       type: string;
@@ -76,18 +62,24 @@ export interface ElectronApi {
   readonly ipcMain: {
     on(channel: string, listener: (event: IpcEventLike, ...args: unknown[]) => void): void;
     handle(channel: string, listener: (event: IpcEventLike, ...args: unknown[]) => unknown): void;
+    removeListener(
+      channel: string,
+      listener: (event: IpcEventLike, ...args: unknown[]) => void,
+    ): void;
+    removeHandler(channel: string): void;
   };
   readonly session: {
     readonly defaultSession: {
-      readonly webRequest: WebRequestLike;
       registerPreloadScript?(script: { type: 'frame'; filePath: string }): string;
     };
   };
-  readonly screen?: {
-    getDisplayMatching(bounds: { x: number; y: number; width: number; height: number }): {
-      workArea: { x: number; y: number; width: number; height: number };
-    };
-  };
+  readonly screen?:
+    | {
+        getDisplayMatching(bounds: { x: number; y: number; width: number; height: number }): {
+          workArea: { x: number; y: number; width: number; height: number };
+        };
+      }
+    | undefined;
   readonly dialog: {
     showErrorBox(title: string, content: string): void;
     showMessageBoxSync?(options: Record<string, unknown>): number;

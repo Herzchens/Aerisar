@@ -27,7 +27,7 @@ in the manifest is broad and is not evidence of testing across that range.
 | Unreadable Discord `settings.json`        | Left untouched                                         |
 | Patch fingerprint mismatch or CSP refusal | Original module runs                                   |
 | Install interrupted or verification fails | Roll back, or `recover`                                |
-| Unrecognized layout in a newer host       | Persistence refuses and changes nothing                |
+| Discord host update                       | New version runs without Aerisar                       |
+| Installer run while Discord is running    | Refused with `--allow-live`                            |
 
-Safe Mode turns off OPT-001, Quick Start and the privacy filter. The settings UI, tray entry and
-update persistence stay active.
+Safe Mode turns off OPT-001 and Quick Start. The settings UI and tray entry stay active.

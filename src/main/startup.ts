@@ -15,6 +15,46 @@ export type StartupOutcome =
   | 'skip-updater-blocked'
   | 'settings-unreadable';
 
+export interface HostLocation {
+  readonly channel: string;
+  readonly hostVersion: string | null;
+  readonly discordSettingsFile: string;
+  readonly stateDir: string;
+  readonly markerFile: string;
+}
+
+/** Where the host keeps its settings, shared by the runtime and the installer. */
+export function locateHost(options: {
+  readonly resourcesDir: string;
+  readonly appData: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): HostLocation {
+  let info: { releaseChannel?: unknown; version?: unknown } = {};
+  try {
+    const file = path.join(options.resourcesDir, 'build_info.json');
+    info = (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof info | null) ?? {};
+  } catch {
+    // Unknown host: the stable defaults below apply and the runtime enters Safe Mode.
+  }
+  const channel =
+    typeof info.releaseChannel === 'string' && /^[a-z]+$/.test(info.releaseChannel)
+      ? info.releaseChannel
+      : 'stable';
+  const settingsRoot = options.env['DISCORD_USER_DATA_DIR'] ?? options.appData;
+  const stateDir = path.join(options.appData, 'Aerisar', channel);
+  return {
+    channel,
+    hostVersion: typeof info.version === 'string' ? info.version : null,
+    discordSettingsFile: path.join(
+      settingsRoot,
+      `discord${channel === 'stable' ? '' : channel}`,
+      'settings.json',
+    ),
+    stateDir,
+    markerFile: path.join(stateDir, 'quick-start.owned'),
+  };
+}
+
 function writeAtomic(file: string, value: unknown): void {
   const temp = `${file}.aerisar-tmp`;
   fs.writeFileSync(temp, JSON.stringify(value, null, 2), 'utf8');
@@ -57,8 +97,15 @@ export function applyStartupMode(options: {
     return idle;
   }
 
-  if (!owned && QUICK_START_KEY in settings) {
-    return 'user-managed';
+  if (QUICK_START_KEY in settings) {
+    if (!owned) {
+      return 'user-managed';
+    }
+    if (settings[QUICK_START_KEY] !== QUICK_START_DEADLINE_MS) {
+      // The user changed the value after we set it; it is theirs now.
+      fs.rmSync(markerFile, { force: true });
+      return 'user-managed';
+    }
   }
   fs.mkdirSync(path.dirname(discordSettingsFile), { recursive: true });
   fs.mkdirSync(path.dirname(markerFile), { recursive: true });

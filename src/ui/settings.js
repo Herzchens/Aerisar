@@ -279,23 +279,23 @@ const views = {
     note(
       'Quick Start still checks for updates but stops waiting on a failing check after 5 seconds. It does not speed up a healthy start. Skip Updater is unavailable: stock offers no safe way to do it.',
     ),
-    facts([
-      ['In effect', data.host.startup],
-      ['Host update persistence', data.host.persistence],
-    ]),
+    facts([['In effect', data.host.startup]]),
+    note('After a Discord update, quit Discord and run the Aerisar installer again.'),
   ],
   Privacy: () => [
     select(
       'Privacy mode (applies on restart)',
       data.settings.draft.privacyMode,
-      [
-        ['standard', 'Standard (stock)'],
-        ['enhanced', 'Enhanced (experimental)'],
-      ],
+      data.settings.draft.privacyMode === 'standard'
+        ? [['standard', 'Standard (stock)']]
+        : [
+            ['standard', 'Standard (stock)'],
+            [data.settings.draft.privacyMode, 'Stored choice (unavailable)'],
+          ],
       'privacy',
     ),
     note(
-      'Enhanced cancels Discord analytics and metrics uploads. Crash reports are unchanged. Aerisar itself sends nothing. This is not anonymity.',
+      'Aerisar does not filter Discord requests: it cannot safely share the request listener. Aerisar itself sends nothing.',
     ),
     facts([['In effect', data.host.privacy]]),
   ],
